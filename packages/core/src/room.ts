@@ -7,6 +7,7 @@ import type {
   ConnectionState,
   Facing,
   JoinOptions,
+  Measure,
   MediaKind,
   PeerCapabilities,
   Pin,
@@ -223,6 +224,9 @@ export class Room extends Emitter<RoomEvents> {
         break;
       case 'pins':
         this.emit('pins', msg.pins);
+        break;
+      case 'measure':
+        this.emit('measure', msg.measure);
         break;
       case 'photo':
         this.emit('photo-taken', undefined);
@@ -450,6 +454,10 @@ export class Room extends Emitter<RoomEvents> {
 
   sendStroke(stroke: Stroke) {
     this.send({ v: 1, t: 'stroke', stroke });
+  }
+
+  sendMeasure(measure: Measure) {
+    this.send({ v: 1, t: 'measure', measure });
   }
 
   sendPins(pins: Pin[]) {

@@ -23,6 +23,14 @@ export interface Pin extends Point {
   lost?: boolean;
 }
 
+/** Mesure posée par l'agent, calculée à partir d'une feuille A4 de référence. */
+export interface Measure {
+  quad: Point[];
+  lines: Array<{ a: Point; b: Point; label: string; lost?: boolean }>;
+  /** Points posés mais pas encore mesurés */
+  dots: Point[];
+}
+
 export interface ChatMessage {
   id: string;
   from: 'me' | 'peer';
@@ -57,6 +65,7 @@ export interface RoomEvents {
   stroke: Stroke;
   'strokes-clear': undefined;
   pins: Pin[];
+  measure: Measure;
   /** Qualité de la liaison, lissée : « poor » réduit automatiquement la vidéo */
   quality: 'good' | 'fair' | 'poor';
   /** Le pair change de caméra : son flux va disparaître puis revenir, ce n'est pas une déconnexion */
@@ -93,6 +102,7 @@ export type WireMessage =
   | { v: 1; t: 'stroke'; stroke: Stroke }
   | { v: 1; t: 'clear' }
   | { v: 1; t: 'pins'; pins: Pin[] }
+  | { v: 1; t: 'measure'; measure: Measure }
   | { v: 1; t: 'photo' }
   | { v: 1; t: 'switching' }
   | { v: 1; t: 'torch'; on: boolean };

@@ -26,6 +26,10 @@ export class PinTracker {
 
   constructor(private video: HTMLVideoElement) {}
 
+  has(id: string) {
+    return this.pins.has(id);
+  }
+
   get size() {
     return this.pins.size;
   }

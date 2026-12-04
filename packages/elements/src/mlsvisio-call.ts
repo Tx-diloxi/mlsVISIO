@@ -9,6 +9,7 @@ import {
   type Room,
 } from '@mlsvisio/core';
 import { AnnotationLayer } from './annotation';
+import { buildMeasure, type MeasureState } from './measure';
 import { PinTracker } from './tracker';
 import { icon, type IconName } from './icons';
 import { makeDraggable } from './pip';
@@ -39,6 +40,8 @@ const T = {
   close: 'Fermer',
   switching: 'Changement de caméra',
   weak: 'Connexion faible',
+  measureStart: "Mesure : touchez les 4 coins d'une feuille A4, en en faisant le tour",
+  measurePick: 'Touchez maintenant deux points, dans le plan de la feuille',
   weakToast: 'Connexion faible, vidéo allégée pour garder le son',
   whoAgent: 'Agent',
   whoGuest: 'Invité',
@@ -50,7 +53,7 @@ const T = {
 } as const;
 
 type Action =
-  | 'mic' | 'cam' | 'flip' | 'torch' | 'chat' | 'screen' | 'pen' | 'pin' | 'clear' | 'shot' | 'hang';
+  | 'mic' | 'cam' | 'flip' | 'torch' | 'chat' | 'screen' | 'pen' | 'pin' | 'measure' | 'clear' | 'shot' | 'hang';
 
 interface Source {
   key: string;
@@ -102,6 +105,8 @@ export abstract class MlsVisioCall extends HTMLElement {
   private canFlip = false;
   private penOn = false;
   private pinOn = false;
+  private measureOn = false;
+  private mst: MeasureState = { quad: [], segments: [], pending: null };
   private tracker?: PinTracker;
   private torchOn = false;
   private unread = false;
@@ -192,6 +197,7 @@ export abstract class MlsVisioCall extends HTMLElement {
           '<span class="sep"></span>',
           this.button('pen', 'Annoter', 'pen', 'accent'),
           this.button('pin', "Poser un repère qui suit l'objet", 'pin', 'accent'),
+          this.button('measure', 'Mesurer avec une feuille A4', 'ruler', 'accent'),
           this.button('clear', 'Effacer les annotations', 'eraser'),
           this.button('shot', "Capturer l'image", 'camera'),
           this.button('torch', "Allumer la torche de l'invité", 'torch'),
@@ -250,13 +256,16 @@ export abstract class MlsVisioCall extends HTMLElement {
     if (this.callRole === 'agent') {
       // L'agent suit les repères sur l'image reçue et envoie leurs positions à l'invité.
       this.tracker = new PinTracker(main);
-      this.tracker.onUpdate = (pins) => {
+      this.tracker.onUpdate = (all) => {
+        const pins = all.filter((p) => p.id.startsWith('p'));
         this.ann.setPins(pins);
         this.room?.sendPins(pins);
+        this.updateMeasure();
       };
       this.ann.onPin = (p) => {
-        if (this.tracker!.size >= 3) return;
-        this.tracker!.add({ ...p, id: uid() });
+        if (this.measureOn) return this.addMeasurePoint(p);
+        const placed = this.tracker!.list().filter((t) => t.id.startsWith('p')).length;
+        if (placed < 3) this.tracker!.add({ ...p, id: `p${uid()}` });
       };
     }
 
@@ -360,6 +369,7 @@ export abstract class MlsVisioCall extends HTMLElement {
       const live = Boolean(this.remote.camera);
       set('pen', { pressed: this.penOn, hidden: !live });
       set('pin', { pressed: this.pinOn, hidden: !live });
+      set('measure', { pressed: this.measureOn, hidden: !live });
       set('clear', { hidden: !live });
       set('shot', { hidden: !live });
       set('torch', {
@@ -413,8 +423,8 @@ export abstract class MlsVisioCall extends HTMLElement {
     // Les annotations vivent sur l'image de l'invité : sa caméra, vue par l'agent ou par lui-même.
     const annotatable = guest ? main === local : Boolean(main);
     this.ann.canvas.hidden = !annotatable;
-    this.ann.pinMode = this.pinOn;
-    this.ann.setEnabled(!guest && (this.penOn || this.pinOn) && annotatable);
+    this.ann.pinMode = this.pinOn || this.measureOn;
+    this.ann.setEnabled(!guest && (this.penOn || this.pinOn || this.measureOn) && annotatable);
   }
 
   private place(src: Source | null, el: HTMLVideoElement, slot: 'mainKey' | 'pipKey') {
@@ -456,9 +466,10 @@ export abstract class MlsVisioCall extends HTMLElement {
           if (room?.sharingScreen) await room.stopScreenShare();
           else await room?.startScreenShare();
           break;
-        case 'pen': this.penOn = !this.penOn; if (this.penOn) this.pinOn = false; break;
-        case 'pin': this.pinOn = !this.pinOn; if (this.pinOn) this.penOn = false; break;
-        case 'clear': this.ann.clear(); this.tracker?.clear(); room?.sendClear(); break;
+        case 'pen': this.setTool('pen'); break;
+        case 'pin': this.setTool('pin'); break;
+        case 'measure': this.setTool('measure'); break;
+        case 'clear': this.ann.clear(); this.tracker?.clear(); this.mst = { quad: [], segments: [], pending: null }; room?.sendClear(); break;
         case 'shot': await this.snapshot(); break;
         case 'hang': this.setSession(false); await this.teardown(); this.emit('mlsvisio-ended'); break;
       }
@@ -467,6 +478,47 @@ export abstract class MlsVisioCall extends HTMLElement {
     }
     this.syncControls();
     this.layoutVideos();
+  }
+
+  /** Un seul outil d'annotation actif à la fois ; un second appui le désactive. */
+  private setTool(tool: 'pen' | 'pin' | 'measure') {
+    const on = { pen: this.penOn, pin: this.pinOn, measure: this.measureOn }[tool];
+    this.penOn = this.pinOn = this.measureOn = false;
+    if (on) return;
+    if (tool === 'pen') this.penOn = true;
+    else if (tool === 'pin') this.pinOn = true;
+    else {
+      this.measureOn = true;
+      if (this.mst.quad.length < 4) this.toast(T.measureStart, { ms: 7000 });
+    }
+  }
+
+  private addMeasurePoint(p: { x: number; y: number }) {
+    const t = this.tracker!;
+    const st = this.mst;
+    if (st.segments.length >= 6 && !st.pending && st.quad.length === 4) return;
+    const id = `m${uid()}`;
+    t.add({ ...p, id });
+    if (!t.has(id)) return;
+    if (st.quad.length < 4) {
+      st.quad.push(id);
+      if (st.quad.length === 4) this.toast(T.measurePick, { ms: 7000 });
+    } else if (!st.pending) {
+      st.pending = id;
+    } else {
+      st.segments.push({ a: st.pending, b: id });
+      st.pending = null;
+    }
+    this.updateMeasure();
+  }
+
+  /** Recalcule les longueurs à partir des positions suivies et les envoie à l'invité. */
+  private updateMeasure() {
+    const main = this.q<HTMLVideoElement>('#main');
+    const points = new Map(this.tracker!.list().map((p) => [p.id, p]));
+    const m = buildMeasure(points, this.mst, main.videoWidth, main.videoHeight);
+    this.ann.setMeasure(m);
+    this.room?.sendMeasure(m);
   }
 
   private async copyInvite(btn: HTMLElement) {
@@ -700,6 +752,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     on('stroke', (s) => this.ann.addRemote(s as never));
     on('strokes-clear', () => this.ann.clear());
     on('pins', (p) => this.ann.setPins(p as never));
+    on('measure', (m) => this.ann.setMeasure(m as never));
     on('quality', (q) => {
       const poor = q === 'poor';
       if (poor && !this.weak) this.toast(T.weakToast, { ms: 6000 });
@@ -721,7 +774,8 @@ export abstract class MlsVisioCall extends HTMLElement {
     this.caps = null;
     this.mainKey = this.pipKey = '';
     this.weak = false;
-    this.penOn = this.pinOn = this.torchOn = this.ownTorch = false;
+    this.penOn = this.pinOn = this.measureOn = this.torchOn = this.ownTorch = false;
+    this.mst = { quad: [], segments: [], pending: null };
     this.tracker?.clear();
     this.ann?.clear();
     if (room) await room.leave().catch(() => undefined);

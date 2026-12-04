@@ -1,5 +1,5 @@
 import { uid } from '@mlsvisio/core';
-import type { Pin, Point, Stroke } from '@mlsvisio/core';
+import type { Measure, Pin, Point, Stroke } from '@mlsvisio/core';
 
 /**
  * Couche de dessin au-dessus d'une vidéo. Les points sont normalisés (0..1) par rapport
@@ -12,6 +12,7 @@ export class AnnotationLayer {
   private current: Stroke | null = null;
   private drawing = false;
   private pins: Pin[] = [];
+  private measure: Measure | null = null;
   /** Mode repère : un appui pose un repère au lieu de tracer */
   pinMode = false;
   onPin?: (p: Point) => void;
@@ -106,6 +107,11 @@ export class AnnotationLayer {
     this.redraw();
   }
 
+  setMeasure(m: Measure | null) {
+    this.measure = m;
+    this.redraw();
+  }
+
   setPins(pins: Pin[]) {
     this.pins = pins;
     this.redraw();
@@ -114,6 +120,7 @@ export class AnnotationLayer {
   clear() {
     this.strokes.clear();
     this.pins = [];
+    this.measure = null;
     this.redraw();
   }
 
@@ -127,6 +134,7 @@ export class AnnotationLayer {
     const dpr = devicePixelRatio || 1;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    this.drawMeasure(dpr);
     this.drawPins(dpr);
     ctx.lineCap = 'round';
     for (const s of this.strokes.values()) {
@@ -147,6 +155,63 @@ export class AnnotationLayer {
       for (const p of rest) ctx.lineTo(p.x * canvas.width, p.y * canvas.height);
       ctx.stroke();
     }
+  }
+
+  /** Mesure : contour de la feuille en pointillés, segments avec leur longueur au milieu. */
+  private drawMeasure(dpr: number) {
+    const m = this.measure;
+    if (!m) return;
+    const { ctx, canvas } = this;
+    const at = (p: Point) => ({ x: p.x * canvas.width, y: p.y * canvas.height });
+    ctx.save();
+    ctx.strokeStyle = this.color;
+    ctx.fillStyle = this.color;
+    ctx.lineWidth = 2 * dpr;
+    if (m.quad.length === 4) {
+      ctx.globalAlpha = 0.55;
+      ctx.setLineDash([6 * dpr, 5 * dpr]);
+      ctx.beginPath();
+      m.quad.forEach((p, i) => (i ? ctx.lineTo(at(p).x, at(p).y) : ctx.moveTo(at(p).x, at(p).y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    for (const p of m.dots) {
+      ctx.beginPath();
+      ctx.arc(at(p).x, at(p).y, 4 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.font = `500 ${13 * dpr}px Figtree, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const l of m.lines) {
+      const a = at(l.a);
+      const b = at(l.b);
+      ctx.globalAlpha = l.lost ? 0.45 : 1;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      for (const e of [a, b]) {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 3.5 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const label = l.lost ? `~ ${l.label}` : l.label;
+      const w = ctx.measureText(label).width + 16 * dpr;
+      const h = 24 * dpr;
+      const x = (a.x + b.x) / 2;
+      const y = (a.y + b.y) / 2;
+      ctx.fillStyle = 'rgba(13, 14, 15, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect(x - w / 2, y - h / 2, w, h, 8 * dpr);
+      ctx.fill();
+      ctx.fillStyle = '#ececed';
+      ctx.fillText(label, x, y);
+      ctx.fillStyle = this.color;
+    }
+    ctx.restore();
   }
 
   /** Repère : anneau et point central, anneau en pointillés quand l'objet est perdu de vue. */
