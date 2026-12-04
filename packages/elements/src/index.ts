@@ -1,7 +1,7 @@
-import { ViziewAgent, ViziewGuest } from './viziew-call';
+import { MlsVisioAgent, MlsVisioGuest } from './mlsvisio-call';
 
-if (!customElements.get('viziew-agent')) customElements.define('viziew-agent', ViziewAgent);
-if (!customElements.get('viziew-guest')) customElements.define('viziew-guest', ViziewGuest);
+if (!customElements.get('mlsvisio-agent')) customElements.define('mlsvisio-agent', MlsVisioAgent);
+if (!customElements.get('mlsvisio-guest')) customElements.define('mlsvisio-guest', MlsVisioGuest);
 
-export { ViziewAgent, ViziewGuest };
-export { createRoomId } from '@viziew/core';
+export { MlsVisioAgent, MlsVisioGuest };
+export { createRoomId } from '@mlsvisio/core';

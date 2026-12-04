@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createViziewClient } from '../src';
+import { createMlsVisioClient } from '../src';
 
 /** Faux apiRTC minimal : enregistre les écouteurs pour pouvoir les déclencher. */
-function fakeApi() {
+function fakeApi(createStreamImpl?: (o: { constraints: { video: unknown } }) => Promise<unknown>) {
   const convHandlers: Record<string, (p: unknown) => void> = {};
   const sessionHandlers: Record<string, (p: unknown) => void> = {};
   const sent: unknown[] = [];
@@ -31,7 +31,7 @@ function fakeApi() {
   class UserAgent {
     constructor(public opts: { uri: string }) {}
     register = vi.fn(async () => session);
-    createStream = vi.fn(async () => stream);
+    createStream = vi.fn(createStreamImpl ?? (async () => stream));
   }
   return { api: { UserAgent }, convHandlers, sessionHandlers, conversation, peer, sent, stream };
 }
@@ -39,7 +39,7 @@ function fakeApi() {
 describe('Room', () => {
   it('rejoint, publie le flux local et passe en attente', async () => {
     const f = fakeApi();
-    const client = createViziewClient({ apiKey: 'k', apiRTC: f.api });
+    const client = createMlsVisioClient({ apiKey: 'k', apiRTC: f.api });
     const room = await client.joinRoom({ room: 'r1', role: 'guest' });
     expect(f.conversation.join).toHaveBeenCalled();
     expect(f.conversation.publish).toHaveBeenCalledWith(f.stream);
@@ -48,7 +48,7 @@ describe('Room', () => {
 
   it("s'abonne au flux distant puis passe en ligne", async () => {
     const f = fakeApi();
-    const room = await createViziewClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
       room: 'r1',
       role: 'agent',
     });
@@ -66,9 +66,27 @@ describe('Room', () => {
     expect(room.state).toBe('live');
   });
 
+  it("distingue le partage d'écran de la caméra, même sans type fourni", async () => {
+    const f = fakeApi();
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
+      room: 'r1',
+      role: 'guest',
+    });
+    const media = vi.fn();
+    room.on('remote-media', media);
+    const add = (id: number, extra = {}) => {
+      f.convHandlers['streamListChanged']!({ isRemote: true, listEventType: 'added', streamId: id, contact: f.peer, ...extra });
+      f.convHandlers['streamAdded']!({ streamId: id, attachToElement: vi.fn(), takeSnapshot: vi.fn() });
+    };
+    add(1);
+    add(2);
+    add(3, { contentType: 'screenSharing' });
+    expect(media.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['camera', 'screen', 'screen']);
+  });
+
   it('reçoit le chat du pair et ignore les autres expéditeurs', async () => {
     const f = fakeApi();
-    const room = await createViziewClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
       room: 'r1',
       role: 'agent',
     });
@@ -87,9 +105,67 @@ describe('Room', () => {
     expect(chat).toHaveBeenCalledWith({ id: 'y', from: 'peer', text: 'bonjour', at: 2 });
   });
 
+  it("prévient l'invité d'une photo et demande la capture haute résolution à l'appareil distant", async () => {
+    const f = fakeApi();
+    const agent = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({ room: 'r1', role: 'agent' });
+    const taken = vi.fn();
+    // côté invité, un message « photo » du pair déclenche l'événement
+    const g = fakeApi();
+    const guest2 = await createMlsVisioClient({ apiKey: 'k', apiRTC: g.api }).joinRoom({ room: 'r1', role: 'guest' });
+    g.convHandlers['streamListChanged']!({ isRemote: true, listEventType: 'added', streamId: 1, contact: g.peer });
+    guest2.on('photo-taken', taken);
+    g.sessionHandlers['contactData']!({ sender: g.peer, content: { v: 1, t: 'photo' } });
+    expect(taken).toHaveBeenCalledTimes(1);
+
+    f.convHandlers['streamListChanged']!({ isRemote: true, listEventType: 'added', streamId: 9, contact: f.peer });
+    agent.notifyPhoto();
+    await vi.waitFor(() => expect(f.sent).toContainEqual({ v: 1, t: 'photo' }));
+
+    const takeSnapshot = vi.fn(async () => 'data:image/jpeg;base64,AAA');
+    const media = vi.fn();
+    agent.on('remote-media', media);
+    f.convHandlers['streamAdded']!({ streamId: 9, attachToElement: vi.fn(), takeSnapshot });
+    const remote = media.mock.calls[0]![0] as { snapshot(o?: { highRes?: boolean }): Promise<string> };
+    await remote.snapshot({ highRes: true });
+    expect(takeSnapshot).toHaveBeenCalledWith({ applyRemotely: true, fullResolution: true });
+  });
+
+  it('bascule vers la caméra suivante quand facingMode est indisponible (ordinateur)', async () => {
+    const opened: unknown[] = [];
+    const cam = (id: string) => ({
+      streamId: id,
+      attachToElement: vi.fn(),
+      isAudioEnabled: () => true,
+      isVideoEnabled: () => true,
+      getCapabilities: async () => ({}),
+      getSettings: async () => ({ video: { deviceId: id } }),
+      disableAudio: vi.fn(),
+      release: vi.fn(),
+    });
+    const f = fakeApi(async (o) => {
+      opened.push(o.constraints.video);
+      const v = o.constraints.video as { facingMode?: { exact?: string }; deviceId?: { exact?: string } };
+      if (v.facingMode?.exact) throw new Error('OverconstrainedError');
+      return cam(v.deviceId?.exact ?? 'cam-a');
+    });
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        enumerateDevices: async () => [
+          { kind: 'videoinput', deviceId: 'cam-a', label: 'Webcam A' },
+          { kind: 'videoinput', deviceId: 'cam-b', label: 'Webcam B' },
+        ],
+      },
+    });
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({ room: 'r1', role: 'guest' });
+    await room.switchCamera();
+    expect(opened).toContainEqual({ deviceId: { exact: 'cam-b' } });
+    expect(room.currentFacing).toBe('user');
+    vi.unstubAllGlobals();
+  });
+
   it('envoie le chat via sendData et annonce la torche au pair', async () => {
     const f = fakeApi();
-    const room = await createViziewClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({
       room: 'r1',
       role: 'guest',
     });

@@ -1,13 +1,13 @@
 import { defineConfig } from 'vite';
 
-// Build bibliothèque : dist/viziew.js (ESM) et dist/viziew.iife.js (balise <script>)
+// Build bibliothèque : dist/mlsvisio.js (ESM) et dist/mlsvisio.iife.js (balise <script>)
 export default defineConfig({
   build: {
     lib: {
       entry: 'src/index.ts',
-      name: 'Viziew',
+      name: 'MlsVisio',
       formats: ['es', 'iife'],
-      fileName: (format) => (format === 'es' ? 'viziew.js' : 'viziew.iife.js'),
+      fileName: (format) => (format === 'es' ? 'mlsvisio.js' : 'mlsvisio.iife.js'),
     },
     sourcemap: true,
   },

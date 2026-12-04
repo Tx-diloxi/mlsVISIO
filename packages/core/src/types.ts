@@ -27,8 +27,11 @@ export interface RemoteMedia {
   id: string;
   kind: MediaKind;
   attach(el: HTMLVideoElement): void;
-  /** Capture d'image (data URI) de ce flux distant */
-  snapshot(): Promise<string>;
+  /**
+   * Capture d'image (data URI). Avec `highRes`, la photo est prise par l'appareil distant
+   * à la résolution du capteur et transférée, sans dépendre de la qualité du flux vidéo.
+   */
+  snapshot(opts?: { highRes?: boolean }): Promise<string>;
 }
 
 export interface PeerCapabilities {
@@ -46,6 +49,8 @@ export interface RoomEvents {
   chat: ChatMessage;
   stroke: Stroke;
   'strokes-clear': undefined;
+  /** L'agent vient de prendre une photo de la caméra de l'invité */
+  'photo-taken': undefined;
   error: Error;
 }
 
@@ -75,4 +80,5 @@ export type WireMessage =
   | { v: 1; t: 'chat'; id: string; text: string; at: number }
   | { v: 1; t: 'stroke'; stroke: Stroke }
   | { v: 1; t: 'clear' }
+  | { v: 1; t: 'photo' }
   | { v: 1; t: 'torch'; on: boolean };

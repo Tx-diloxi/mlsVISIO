@@ -1,3 +1,3 @@
-export { ViziewClient, createViziewClient, createRoomId } from './client';
+export { MlsVisioClient, createMlsVisioClient, createRoomId } from './client';
 export { Room } from './room';
 export * from './types';

@@ -1,9 +1,9 @@
-# VIZIEW
+# mlsVISIO
 
 Visio-assistance web sur ApiRTC : un agent guide un invité qui montre son problème avec sa caméra.
 
-- `packages/core` : `@viziew/core`, logique d'appel en TypeScript pur (aucun framework)
-- `packages/elements` : `@viziew/elements`, balises `<viziew-agent>` et `<viziew-guest>` (Web Components)
+- `packages/core` : `@mlsvisio/core`, logique d'appel en TypeScript pur (aucun framework)
+- `packages/elements` : `@mlsvisio/elements`, balises `<mlsvisio-agent>` et `<mlsvisio-guest>` (Web Components)
 - `apps/demo` : page agent (`/`) et page invité (`/join.html?room=…`)
 
 ## Lancer
@@ -23,14 +23,14 @@ Les mobiles exigent HTTPS pour la caméra : exposez le serveur de dev via un tun
 
 ```html
 <script src="https://cdn.apirtc.com/apiRTC/apiRTC-latest.min.js"></script>
-<script type="module" src="viziew.js"></script>
+<script type="module" src="mlsvisio.js"></script>
 
-<viziew-agent api-key="…" room="viz-abc" invite-url="https://exemple.fr/join?room=viz-abc" autostart></viziew-agent>
-<viziew-guest api-key="…" room="viz-abc"></viziew-guest>
+<mlsvisio-agent api-key="…" room="viz-abc" invite-url="https://exemple.fr/join?room=viz-abc" autostart></mlsvisio-agent>
+<mlsvisio-guest api-key="…" room="viz-abc"></mlsvisio-guest>
 ```
 
-Événements DOM : `viziew-state`, `viziew-ended`, `viziew-error`. Thème : variables CSS `--viziew-accent`, `--viziew-bg`, `--viziew-font`…
-Build bibliothèque : `npm run build -w @viziew/elements` (ESM et IIFE dans `packages/elements/dist`).
+Événements DOM : `mlsvisio-state`, `mlsvisio-ended`, `mlsvisio-error`. Thème : variables CSS `--mlsvisio-accent`, `--mlsvisio-bg`, `--mlsvisio-font`…
+Build bibliothèque : `npm run build -w @mlsvisio/elements` (ESM et IIFE dans `packages/elements/dist`).
 
 ## Déploiement GitHub Pages
 
@@ -39,4 +39,4 @@ Build bibliothèque : `npm run build -w @viziew/elements` (ESM et IIFE dans `pac
 3. Dans cloud.apirtc.com, autoriser le domaine `tx-diloxi.github.io`.
 4. Pousser sur `main` : le workflow `.github/workflows/deploy.yml` teste, construit et publie `apps/demo/dist`.
 
-Agent : `https://tx-diloxi.github.io/visio/` · invité : lien généré par la page agent.
+Agent : `https://tx-diloxi.github.io/mlsVISIO/` · invité : lien généré par la page agent.

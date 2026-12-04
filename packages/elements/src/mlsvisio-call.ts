@@ -1,12 +1,12 @@
 import {
-  createViziewClient,
+  createMlsVisioClient,
   type ChatMessage,
   type ConnectionState,
   type PeerCapabilities,
   type RemoteMedia,
   type Role,
   type Room,
-} from '@viziew/core';
+} from '@mlsvisio/core';
 import { AnnotationLayer } from './annotation';
 import { icon, type IconName } from './icons';
 import { makeDraggable } from './pip';
@@ -35,6 +35,11 @@ const T = {
   chatPlaceholder: 'Écrire un message',
   send: 'Envoyer',
   close: 'Fermer',
+  photoTaken: 'Votre interlocuteur a pris une photo',
+  photoFail: 'Capture impossible, réessayez',
+  photoAlt: "Photo de l'invité",
+  download: 'Télécharger',
+  remove: 'Supprimer',
 } as const;
 
 type Action =
@@ -66,8 +71,8 @@ function describeError(e: unknown): string {
   return raw;
 }
 
-/** Base commune aux balises <viziew-agent> et <viziew-guest>. */
-export abstract class ViziewCall extends HTMLElement {
+/** Base commune aux balises <mlsvisio-agent> et <mlsvisio-guest>. */
+export abstract class MlsVisioCall extends HTMLElement {
   protected abstract readonly callRole: Role;
   /** Instance apiRTC à utiliser (défaut : window.apiRTC) */
   apiRTC?: unknown;
@@ -170,6 +175,8 @@ export abstract class ViziewCall extends HTMLElement {
       <button class="ctl" type="submit" aria-label="${T.send}" title="${T.send}">${icon('send')}</button>
     </form>
   </aside>
+  <div class="flash" id="flash"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="veil" id="veil"></div>
 </div>`;
   }
@@ -385,10 +392,10 @@ export abstract class ViziewCall extends HTMLElement {
         case 'pen': this.penOn = !this.penOn; break;
         case 'clear': this.ann.clear(); room?.sendClear(); break;
         case 'shot': await this.snapshot(); break;
-        case 'hang': await this.teardown(); this.emit('viziew-ended'); break;
+        case 'hang': await this.teardown(); this.emit('mlsvisio-ended'); break;
       }
     } catch (e) {
-      this.emit('viziew-error', e);
+      this.emit('mlsvisio-error', e);
     }
     this.syncControls();
     this.layoutVideos();
@@ -406,31 +413,65 @@ export abstract class ViziewCall extends HTMLElement {
     }, 2000);
   }
 
+  /**
+   * La photo est prise par l'appareil de l'invité à la résolution du capteur, puis transférée :
+   * elle ne dépend ni de la qualité ni du cadrage du flux vidéo affiché.
+   */
   private async snapshot() {
     const cam = this.remote.camera;
-    if (!cam) return;
-    const uri = await cam.snapshot();
-    const img = new Image();
-    img.src = uri;
-    await img.decode();
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth;
-    c.height = img.naturalHeight;
-    const ctx = c.getContext('2d')!;
-    ctx.drawImage(img, 0, 0);
-    if (!this.ann.isEmpty) ctx.drawImage(this.ann.canvas, 0, 0, c.width, c.height);
-    this.addShot(c.toDataURL('image/jpeg', 0.9));
+    if (!cam || !this.room) return;
+    this.room.notifyPhoto();
+    const shot = this.addShot();
+    try {
+      shot.set(await cam.snapshot({ highRes: true }));
+    } catch {
+      shot.remove();
+      this.toast(T.photoFail, 'camera');
+    }
   }
 
-  private addShot(dataUri: string) {
+  private addShot() {
     const wrap = document.createElement('div');
-    wrap.className = 'thumb';
-    const name = `viziew-${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
-    wrap.innerHTML = `<img alt="Capture" src="${dataUri}" />
-      <div class="acts"><a href="${dataUri}" download="${name}" aria-label="Télécharger">${icon('download', 16)}</a>
-      <button aria-label="Supprimer">${icon('close', 16)}</button></div>`;
-    wrap.querySelector('button')!.addEventListener('click', () => wrap.remove());
+    wrap.className = 'thumb pending';
+    wrap.setAttribute('aria-busy', 'true');
+    wrap.tabIndex = 0;
+    const name = `mlsvisio-${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
+    wrap.innerHTML = `<img class="small" alt="${T.photoAlt}" />
+      <div class="acts"><a download="${name}" aria-label="${T.download}" title="${T.download}">${icon('download', 16)}</a>
+      <button type="button" aria-label="${T.remove}" title="${T.remove}">${icon('close', 16)}</button></div>
+      <div class="big"><img alt="" /></div>`;
+    const remove = () => wrap.remove();
+    wrap.querySelector('button')!.addEventListener('click', remove);
     this.q('#shots').appendChild(wrap);
+    return {
+      remove,
+      set: (uri: string) => {
+        wrap.querySelectorAll('img').forEach((i) => (i.src = uri));
+        wrap.querySelector('a')!.href = uri;
+        wrap.classList.remove('pending');
+        wrap.removeAttribute('aria-busy');
+      },
+    };
+  }
+
+  private toastTimer = 0;
+
+  private toast(text: string, ic: IconName = 'camera') {
+    const t = this.q('#toast');
+    t.innerHTML = `${icon(ic, 16)}<span></span>`;
+    t.querySelector('span')!.textContent = text;
+    t.setAttribute('data-show', '');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => t.removeAttribute('data-show'), 3200);
+  }
+
+  /** Éclair bref de l'écran à la prise de vue (supprimé si le mouvement est réduit). */
+  private flash() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    this.q('#flash').animate([{ opacity: 0 }, { opacity: 0.5 }, { opacity: 0 }], {
+      duration: 260,
+      easing: 'ease-out',
+    });
   }
 
   private setChat(open: boolean) {
@@ -470,7 +511,7 @@ export abstract class ViziewCall extends HTMLElement {
     this.refresh();
     await this.teardown(false);
     try {
-      const client = createViziewClient({
+      const client = createMlsVisioClient({
         apiKey,
         apiRTC: this.apiRTC,
         cloudUrl: this.getAttribute('cloud-url') ?? undefined,
@@ -493,7 +534,7 @@ export abstract class ViziewCall extends HTMLElement {
     this.refresh();
     const err = this.q('#err');
     if (err) err.textContent = describeError(e);
-    this.emit('viziew-error', e);
+    this.emit('mlsvisio-error', e);
   }
 
   private wire(room: Room) {
@@ -502,7 +543,7 @@ export abstract class ViziewCall extends HTMLElement {
     on('state', (s) => {
       this.state = s as ConnectionState;
       this.refresh();
-      this.emit('viziew-state', this.state);
+      this.emit('mlsvisio-state', this.state);
     });
     on('local-media', (m) => {
       this.localMedia = m as typeof this.localMedia;
@@ -533,6 +574,10 @@ export abstract class ViziewCall extends HTMLElement {
     });
     on('stroke', (s) => this.ann.addRemote(s as never));
     on('strokes-clear', () => this.ann.clear());
+    on('photo-taken', () => {
+      this.flash();
+      this.toast(T.photoTaken);
+    });
   }
 
   private async teardown(keepState = true) {
@@ -557,10 +602,10 @@ export abstract class ViziewCall extends HTMLElement {
   }
 }
 
-export class ViziewAgent extends ViziewCall {
+export class MlsVisioAgent extends MlsVisioCall {
   protected readonly callRole = 'agent' as const;
 }
 
-export class ViziewGuest extends ViziewCall {
+export class MlsVisioGuest extends MlsVisioCall {
   protected readonly callRole = 'guest' as const;
 }

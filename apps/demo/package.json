@@ -1,8 +1,8 @@
 {
-  "name": "@viziew/demo",
+  "name": "@mlsvisio/demo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": { "dev": "vite --host", "build": "vite build" },
-  "dependencies": { "@viziew/elements": "0.1.0" }
+  "dependencies": { "@mlsvisio/elements": "0.1.0" }
 }

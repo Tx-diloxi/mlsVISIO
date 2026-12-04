@@ -1,7 +1,7 @@
 import { Room } from './room';
 import type { ApiRTC, ClientOptions, JoinOptions } from './types';
 
-export class ViziewClient {
+export class MlsVisioClient {
   private ua: ApiRTC = null;
   private session: ApiRTC = null;
   private pending: Promise<void> | null = null;
@@ -10,7 +10,7 @@ export class ViziewClient {
 
   private get api(): ApiRTC {
     const api = this.opts.apiRTC ?? (globalThis as { apiRTC?: ApiRTC }).apiRTC;
-    if (!api) throw new Error('apiRTC introuvable : chargez apiRTC-latest.min.js avant VIZIEW.');
+    if (!api) throw new Error('apiRTC introuvable : chargez apiRTC-latest.min.js avant mlsVISIO.');
     return api;
   }
 
@@ -42,8 +42,8 @@ export class ViziewClient {
   }
 }
 
-export function createViziewClient(opts: ClientOptions): ViziewClient {
-  return new ViziewClient(opts);
+export function createMlsVisioClient(opts: ClientOptions): MlsVisioClient {
+  return new MlsVisioClient(opts);
 }
 
 /** Identifiant de salle difficile à deviner, utilisable dans une URL. */

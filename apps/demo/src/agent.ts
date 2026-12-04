@@ -1,5 +1,5 @@
-import '@viziew/elements';
-import { createRoomId } from '@viziew/elements';
+import '@mlsvisio/elements';
+import { createRoomId } from '@mlsvisio/elements';
 
 const params = new URLSearchParams(location.search);
 let room = params.get('room');

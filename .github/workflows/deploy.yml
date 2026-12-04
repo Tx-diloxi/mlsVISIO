@@ -25,7 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build -w @viziew/demo
+      - run: npm run build -w @mlsvisio/demo
         env:
           # Dépôt GitHub > Settings > Secrets and variables > Actions > Secrets
           VITE_APIRTC_KEY: ${{ secrets.APIRTC_KEY }}

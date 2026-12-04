@@ -73,7 +73,7 @@ export class Room extends Emitter<RoomEvents> {
       this.conversation = this.session.getOrCreateConversation(this.name);
       this.bindConversation();
       this.bindData();
-      this.local = await this.openCamera(this.facing);
+      this.local = await this.openCamera({ facingMode: { ideal: this.facing } }, true);
       await this.conversation.join();
       await this.conversation.publish(this.local);
       this.emitLocal();
@@ -92,7 +92,12 @@ export class Room extends Emitter<RoomEvents> {
       if (info.isRemote !== true) return;
       const id = String(info.streamId);
       if (info.listEventType === 'added') {
-        this.kinds.set(id, info.contentType === 'screenSharing' ? 'screen' : 'camera');
+        // Sans type fourni par apiRTC, un second flux de l'agent est forcément son partage d'écran :
+        // sinon il écraserait sa caméra au lieu de passer au premier plan.
+        const typed = info.contentType;
+        const hasCamera = [...this.kinds.values()].includes('camera');
+        const isScreen = typed === 'screenSharing' || (typed === undefined && hasCamera);
+        this.kinds.set(id, isScreen ? 'screen' : 'camera');
         this.peer = info.contact ?? this.peer;
         c.subscribeToStream(id);
         this.send({ v: 1, t: 'hello' });
@@ -107,7 +112,7 @@ export class Room extends Emitter<RoomEvents> {
         id,
         kind,
         attach: (el) => stream.attachToElement(el),
-        snapshot: () => stream.takeSnapshot(),
+        snapshot: (opts) => this.snapshotOf(stream, opts?.highRes === true),
       });
     });
     c.on('streamRemoved', (stream: ApiRTC) => {
@@ -151,6 +156,9 @@ export class Room extends Emitter<RoomEvents> {
       case 'clear':
         this.emit('strokes-clear', undefined);
         break;
+      case 'photo':
+        this.emit('photo-taken', undefined);
+        break;
       case 'torch':
         if (this.role === 'guest') void this.setTorch(msg.on).catch(() => undefined);
         break;
@@ -164,18 +172,55 @@ export class Room extends Emitter<RoomEvents> {
 
   // ---- Média local -------------------------------------------------------
 
-  private async openCamera(facing: Facing): Promise<ApiRTC> {
+  private async openCamera(video: MediaTrackConstraints, audioOnlyFallback: boolean): Promise<ApiRTC> {
     try {
-      return await this.ua.createStream({
-        constraints: { audio: true, video: { facingMode: { ideal: facing } } },
-      });
+      return await this.ua.createStream({ constraints: { audio: true, video } });
     } catch (first) {
+      if (!audioOnlyFallback) throw first;
       // Pas de caméra ou refus : on tente l'audio seul pour ne pas bloquer l'assistance.
       try {
         return await this.ua.createStream({ constraints: { audio: true, video: false } });
       } catch {
         throw first;
       }
+    }
+  }
+
+  /** Photo à pleine résolution prise par l'appareil distant, avec repli sur l'image du flux. */
+  private async snapshotOf(stream: ApiRTC, highRes: boolean): Promise<string> {
+    if (!highRes) return stream.takeSnapshot();
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Délai de capture dépassé')), 15000),
+    );
+    try {
+      return await Promise.race([
+        stream.takeSnapshot({ applyRemotely: true, fullResolution: true }),
+        timeout,
+      ]);
+    } catch {
+      return stream.takeSnapshot();
+    }
+  }
+
+  /** L'agent prévient l'invité qu'une photo est prise. */
+  notifyPhoto() {
+    this.send({ v: 1, t: 'photo' });
+  }
+
+  private async cameras(): Promise<MediaDeviceInfo[]> {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      return all.filter((d) => d.kind === 'videoinput');
+    } catch {
+      return [];
+    }
+  }
+
+  private async videoSettings(stream: ApiRTC): Promise<{ deviceId?: string; facingMode?: string }> {
+    try {
+      return (await stream?.getSettings?.())?.video ?? {};
+    } catch {
+      return {};
     }
   }
 
@@ -186,20 +231,53 @@ export class Room extends Emitter<RoomEvents> {
     });
   }
 
+  /**
+   * Bascule de caméra. Sur mobile : avant ↔ arrière (facingMode). Sur ordinateur, où facingMode
+   * n'existe pas, on passe à la caméra suivante de la liste. En cas d'échec on revient à la précédente.
+   */
   async switchCamera(): Promise<void> {
     if (!this.local) return;
-    const next: Facing = this.facing === 'user' ? 'environment' : 'user';
     const audioOn = this.micEnabled;
     const old = this.local;
+    const prev = await this.videoSettings(old);
+    const cams = await this.cameras();
+    const wanted: Facing = this.facing === 'user' ? 'environment' : 'user';
+
+    const attempts: MediaTrackConstraints[] = [{ facingMode: { exact: wanted } }];
+    if (cams.length > 1) {
+      const i = cams.findIndex((c) => c.deviceId === prev.deviceId);
+      const next = cams[(i + 1) % cams.length];
+      if (next) attempts.push({ deviceId: { exact: next.deviceId } });
+    }
+
     // Les mobiles n'ouvrent généralement qu'une caméra à la fois : on libère d'abord.
     await this.conversation.unpublish(old).catch(() => undefined);
     old.release?.();
-    try {
-      this.local = await this.openCamera(next);
-      this.facing = next;
-    } catch {
-      this.local = await this.openCamera(this.facing);
+
+    let stream: ApiRTC = null;
+    for (const video of attempts) {
+      try {
+        stream = await this.openCamera(video, false);
+        break;
+      } catch {
+        /* contrainte non satisfaite : essai suivant */
+      }
     }
+    stream ??= await this.openCamera(
+      prev.deviceId ? { deviceId: { exact: prev.deviceId } } : { facingMode: { ideal: this.facing } },
+      true,
+    );
+
+    this.local = stream;
+    const now = await this.videoSettings(stream);
+    const label = cams.find((c) => c.deviceId === now.deviceId)?.label ?? '';
+    this.facing =
+      now.facingMode === 'environment' || now.facingMode === 'user'
+        ? now.facingMode
+        : /back|rear|environment|arri[eè]re/i.test(label)
+          ? 'environment'
+          : 'user';
+
     if (!audioOn) this.local.disableAudio?.();
     await this.conversation.publish(this.local);
     this.emitLocal();

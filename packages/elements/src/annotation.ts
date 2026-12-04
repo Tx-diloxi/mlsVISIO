@@ -1,4 +1,4 @@
-import type { Point, Stroke } from '@viziew/core';
+import type { Point, Stroke } from '@mlsvisio/core';
 
 /**
  * Couche de dessin au-dessus d'une vidéo. Les points sont normalisés (0..1) par rapport

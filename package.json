@@ -1,11 +1,11 @@
 {
-  "name": "viziew",
+  "name": "mlsvisio",
   "private": true,
   "version": "0.1.0",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "dev": "npm run dev -w @viziew/demo",
-    "build": "npm run build -w @viziew/elements && npm run build -w @viziew/demo",
+    "dev": "npm run dev -w @mlsvisio/demo",
+    "build": "npm run build -w @mlsvisio/elements && npm run build -w @mlsvisio/demo",
     "typecheck": "tsc -b packages/core packages/elements apps/demo --noEmit false --emitDeclarationOnly false || true",
     "test": "vitest run"
   },
