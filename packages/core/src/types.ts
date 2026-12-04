@@ -16,6 +16,13 @@ export interface Stroke {
   points: Point[];
 }
 
+/** Repère épinglé sur un objet : il suit l'image quand la caméra bouge. */
+export interface Pin extends Point {
+  id: string;
+  /** Le suivi a perdu l'objet (hors cadre, flou) : le repère garde sa dernière position */
+  lost?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   from: 'me' | 'peer';
@@ -49,6 +56,7 @@ export interface RoomEvents {
   chat: ChatMessage;
   stroke: Stroke;
   'strokes-clear': undefined;
+  pins: Pin[];
   /** Le pair change de caméra : son flux va disparaître puis revenir, ce n'est pas une déconnexion */
   'peer-switching': undefined;
   /** L'agent vient de prendre une photo de la caméra de l'invité */
@@ -82,6 +90,7 @@ export type WireMessage =
   | { v: 1; t: 'chat'; id: string; text: string; at: number }
   | { v: 1; t: 'stroke'; stroke: Stroke }
   | { v: 1; t: 'clear' }
+  | { v: 1; t: 'pins'; pins: Pin[] }
   | { v: 1; t: 'photo' }
   | { v: 1; t: 'switching' }
   | { v: 1; t: 'torch'; on: boolean };

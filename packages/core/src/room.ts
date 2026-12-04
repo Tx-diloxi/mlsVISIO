@@ -7,6 +7,7 @@ import type {
   JoinOptions,
   MediaKind,
   PeerCapabilities,
+  Pin,
   RoomEvents,
   Stroke,
   WireMessage,
@@ -189,6 +190,9 @@ export class Room extends Emitter<RoomEvents> {
         break;
       case 'clear':
         this.emit('strokes-clear', undefined);
+        break;
+      case 'pins':
+        this.emit('pins', msg.pins);
         break;
       case 'photo':
         this.emit('photo-taken', undefined);
@@ -416,6 +420,10 @@ export class Room extends Emitter<RoomEvents> {
 
   sendStroke(stroke: Stroke) {
     this.send({ v: 1, t: 'stroke', stroke });
+  }
+
+  sendPins(pins: Pin[]) {
+    this.send({ v: 1, t: 'pins', pins });
   }
 
   sendClear() {

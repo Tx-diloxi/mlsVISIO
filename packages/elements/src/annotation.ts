@@ -1,4 +1,4 @@
-import type { Point, Stroke } from '@mlsvisio/core';
+import type { Pin, Point, Stroke } from '@mlsvisio/core';
 
 /**
  * Couche de dessin au-dessus d'une vidéo. Les points sont normalisés (0..1) par rapport
@@ -10,6 +10,10 @@ export class AnnotationLayer {
   private strokes = new Map<string, Stroke>();
   private current: Stroke | null = null;
   private drawing = false;
+  private pins: Pin[] = [];
+  /** Mode repère : un appui pose un repère au lieu de tracer */
+  pinMode = false;
+  onPin?: (p: Point) => void;
   enabled = false;
   color = '#f0b94a';
   onStroke?: (stroke: Stroke) => void;
@@ -66,6 +70,10 @@ export class AnnotationLayer {
 
   private down = (e: PointerEvent) => {
     if (!this.enabled) return;
+    if (this.pinMode) {
+      this.onPin?.(this.pointOf(e));
+      return;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     this.drawing = true;
     this.current = {
@@ -97,8 +105,14 @@ export class AnnotationLayer {
     this.redraw();
   }
 
+  setPins(pins: Pin[]) {
+    this.pins = pins;
+    this.redraw();
+  }
+
   clear() {
     this.strokes.clear();
+    this.pins = [];
     this.redraw();
   }
 
@@ -112,6 +126,8 @@ export class AnnotationLayer {
     const dpr = devicePixelRatio || 1;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    this.drawPins(dpr);
+    ctx.lineCap = 'round';
     for (const s of this.strokes.values()) {
       if (!s.points.length) continue;
       ctx.strokeStyle = s.color;
@@ -130,5 +146,31 @@ export class AnnotationLayer {
       for (const p of rest) ctx.lineTo(p.x * canvas.width, p.y * canvas.height);
       ctx.stroke();
     }
+  }
+
+  /** Repère : anneau et point central, anneau en pointillés quand l'objet est perdu de vue. */
+  private drawPins(dpr: number) {
+    const { ctx, canvas } = this;
+    this.pins.forEach((p, i) => {
+      const x = p.x * canvas.width;
+      const y = p.y * canvas.height;
+      ctx.save();
+      ctx.globalAlpha = p.lost ? 0.45 : 1;
+      ctx.strokeStyle = this.color;
+      ctx.fillStyle = this.color;
+      ctx.lineWidth = 2.5 * dpr;
+      ctx.setLineDash(p.lost ? [4 * dpr, 4 * dpr] : []);
+      ctx.beginPath();
+      ctx.arc(x, y, 16 * dpr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x, y, 3 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), x, y - 22 * dpr);
+      ctx.restore();
+    });
   }
 }

@@ -8,6 +8,7 @@ import {
   type Room,
 } from '@mlsvisio/core';
 import { AnnotationLayer } from './annotation';
+import { PinTracker } from './tracker';
 import { icon, type IconName } from './icons';
 import { makeDraggable } from './pip';
 import { styles } from './styles';
@@ -46,7 +47,7 @@ const T = {
 } as const;
 
 type Action =
-  | 'mic' | 'cam' | 'flip' | 'torch' | 'chat' | 'screen' | 'pen' | 'clear' | 'shot' | 'hang';
+  | 'mic' | 'cam' | 'flip' | 'torch' | 'chat' | 'screen' | 'pen' | 'pin' | 'clear' | 'shot' | 'hang';
 
 interface Source {
   key: string;
@@ -92,6 +93,8 @@ export abstract class MlsVisioCall extends HTMLElement {
   private canTorch = false;
   private canFlip = false;
   private penOn = false;
+  private pinOn = false;
+  private tracker?: PinTracker;
   private torchOn = false;
   private unread = false;
   private switching = false;
@@ -178,6 +181,7 @@ export abstract class MlsVisioCall extends HTMLElement {
           this.button('cam', 'Couper la caméra', 'video'),
           '<span class="sep"></span>',
           this.button('pen', 'Annoter', 'pen', 'accent'),
+          this.button('pin', "Poser un repère qui suit l'objet", 'pin', 'accent'),
           this.button('clear', 'Effacer les annotations', 'eraser'),
           this.button('shot', "Capturer l'image", 'camera'),
           this.button('torch', "Allumer la torche de l'invité", 'torch'),
@@ -233,6 +237,18 @@ export abstract class MlsVisioCall extends HTMLElement {
         height: `${Math.max(0, r.height - 24)}px`,
       });
     new ResizeObserver(() => this.ann.layout()).observe(main);
+    if (this.callRole === 'agent') {
+      // L'agent suit les repères sur l'image reçue et envoie leurs positions à l'invité.
+      this.tracker = new PinTracker(main);
+      this.tracker.onUpdate = (pins) => {
+        this.ann.setPins(pins);
+        this.room?.sendPins(pins);
+      };
+      this.ann.onPin = (p) => {
+        if (this.tracker!.size >= 3) return;
+        this.tracker!.add({ ...p, id: Math.random().toString(36).slice(2, 8) });
+      };
+    }
 
     const stage = this.q('.stage');
     const bar = this.q('#bar');
@@ -332,6 +348,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     if (agent) {
       const live = Boolean(this.remote.camera);
       set('pen', { pressed: this.penOn, hidden: !live });
+      set('pin', { pressed: this.pinOn, hidden: !live });
       set('clear', { hidden: !live });
       set('shot', { hidden: !live });
       set('torch', {
@@ -385,7 +402,8 @@ export abstract class MlsVisioCall extends HTMLElement {
     // Les annotations vivent sur l'image de l'invité : sa caméra, vue par l'agent ou par lui-même.
     const annotatable = guest ? main === local : Boolean(main);
     this.ann.canvas.hidden = !annotatable;
-    this.ann.setEnabled(!guest && this.penOn && annotatable);
+    this.ann.pinMode = this.pinOn;
+    this.ann.setEnabled(!guest && (this.penOn || this.pinOn) && annotatable);
   }
 
   private place(src: Source | null, el: HTMLVideoElement, slot: 'mainKey' | 'pipKey') {
@@ -427,8 +445,9 @@ export abstract class MlsVisioCall extends HTMLElement {
           if (room?.sharingScreen) await room.stopScreenShare();
           else await room?.startScreenShare();
           break;
-        case 'pen': this.penOn = !this.penOn; break;
-        case 'clear': this.ann.clear(); room?.sendClear(); break;
+        case 'pen': this.penOn = !this.penOn; if (this.penOn) this.pinOn = false; break;
+        case 'pin': this.pinOn = !this.pinOn; if (this.pinOn) this.penOn = false; break;
+        case 'clear': this.ann.clear(); this.tracker?.clear(); room?.sendClear(); break;
         case 'shot': await this.snapshot(); break;
         case 'hang': this.setSession(false); await this.teardown(); this.emit('mlsvisio-ended'); break;
       }
@@ -665,6 +684,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     });
     on('stroke', (s) => this.ann.addRemote(s as never));
     on('strokes-clear', () => this.ann.clear());
+    on('pins', (p) => this.ann.setPins(p as never));
     on('photo-taken', () => {
       this.flash();
       this.toast(T.photoTaken);
@@ -679,7 +699,8 @@ export abstract class MlsVisioCall extends HTMLElement {
     this.localMedia = undefined;
     this.caps = null;
     this.mainKey = this.pipKey = '';
-    this.penOn = this.torchOn = this.ownTorch = false;
+    this.penOn = this.pinOn = this.torchOn = this.ownTorch = false;
+    this.tracker?.clear();
     this.ann?.clear();
     if (room) await room.leave().catch(() => undefined);
     if (keepState && this.$) {
