@@ -1,0 +1,17 @@
+{
+  "name": "viziew",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run dev -w @viziew/demo",
+    "build": "npm run build -w @viziew/elements && npm run build -w @viziew/demo",
+    "typecheck": "tsc -b packages/core packages/elements apps/demo --noEmit false --emitDeclarationOnly false || true",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.0"
+  }
+}

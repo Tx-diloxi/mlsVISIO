@@ -1,0 +1,78 @@
+export type Role = 'agent' | 'guest';
+export type Facing = 'user' | 'environment';
+export type ConnectionState = 'idle' | 'connecting' | 'waiting' | 'live' | 'ended' | 'error';
+export type MediaKind = 'camera' | 'screen';
+
+export interface Point {
+  /** Coordonnées normalisées 0..1 dans l'image de l'invité */
+  x: number;
+  y: number;
+}
+
+export interface Stroke {
+  id: string;
+  color: string;
+  width: number;
+  points: Point[];
+}
+
+export interface ChatMessage {
+  id: string;
+  from: 'me' | 'peer';
+  text: string;
+  at: number;
+}
+
+export interface RemoteMedia {
+  id: string;
+  kind: MediaKind;
+  attach(el: HTMLVideoElement): void;
+  /** Capture d'image (data URI) de ce flux distant */
+  snapshot(): Promise<string>;
+}
+
+export interface PeerCapabilities {
+  torch: boolean;
+  facing: Facing;
+  canSwitchCamera: boolean;
+}
+
+export interface RoomEvents {
+  state: ConnectionState;
+  'local-media': { attach(el: HTMLVideoElement): void; facing: Facing };
+  'remote-media': RemoteMedia;
+  'remote-media-removed': { id: string; kind: MediaKind };
+  'peer-capabilities': PeerCapabilities;
+  chat: ChatMessage;
+  stroke: Stroke;
+  'strokes-clear': undefined;
+  error: Error;
+}
+
+/** Surface d'apiRTC utilisée, volontairement non typée : la lib est chargée par CDN. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ApiRTC = any;
+
+export interface ClientOptions {
+  /** Clé API ApiRTC (sans le préfixe `apzkey:`) */
+  apiKey: string;
+  /** Instance de la lib. Défaut : `window.apiRTC` */
+  apiRTC?: ApiRTC;
+  cloudUrl?: string;
+}
+
+export interface JoinOptions {
+  room: string;
+  role: Role;
+  /** Caméra de départ. Défaut : `environment` pour l'invité, `user` pour l'agent */
+  facing?: Facing;
+}
+
+/** Messages échangés entre pairs via Contact.sendData */
+export type WireMessage =
+  | { v: 1; t: 'hello' }
+  | { v: 1; t: 'caps'; caps: PeerCapabilities }
+  | { v: 1; t: 'chat'; id: string; text: string; at: number }
+  | { v: 1; t: 'stroke'; stroke: Stroke }
+  | { v: 1; t: 'clear' }
+  | { v: 1; t: 'torch'; on: boolean };

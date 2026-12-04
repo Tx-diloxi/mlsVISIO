@@ -1,0 +1,566 @@
+import {
+  createViziewClient,
+  type ChatMessage,
+  type ConnectionState,
+  type PeerCapabilities,
+  type RemoteMedia,
+  type Role,
+  type Room,
+} from '@viziew/core';
+import { AnnotationLayer } from './annotation';
+import { icon, type IconName } from './icons';
+import { makeDraggable } from './pip';
+import { styles } from './styles';
+
+const T = {
+  connecting: 'Connexion',
+  waitingGuest: "En attente de l'invité",
+  waitingAgent: "En attente de l'agent",
+  live: 'En ligne',
+  error: 'Connexion impossible',
+  joinTitleGuest: "Rejoindre l'assistance",
+  joinTextGuest: 'Votre caméra et votre micro seront partagés avec votre interlocuteur.',
+  joinTitleAgent: "Démarrer l'assistance",
+  joinTextAgent: 'Votre caméra et votre micro seront partagés avec la personne invitée.',
+  join: 'Rejoindre',
+  start: 'Démarrer',
+  inviteTitle: 'Invitez votre interlocuteur',
+  inviteText: "L'appel démarre à l'ouverture du lien.",
+  copy: 'Copier le lien',
+  copied: 'Lien copié',
+  endedTitle: 'Appel terminé',
+  retry: 'Réessayer',
+  chat: 'Messages',
+  chatEmpty: 'Aucun message pour le moment',
+  chatPlaceholder: 'Écrire un message',
+  send: 'Envoyer',
+  close: 'Fermer',
+} as const;
+
+type Action =
+  | 'mic' | 'cam' | 'flip' | 'torch' | 'chat' | 'screen' | 'pen' | 'clear' | 'shot' | 'hang';
+
+interface Source {
+  key: string;
+  local: boolean;
+  mirror: boolean;
+  attach: (el: HTMLVideoElement) => void;
+}
+
+/** apiRTC rejette parfois avec un objet simple : on en tire un message lisible. */
+function describeError(e: unknown): string {
+  const raw =
+    e instanceof Error
+      ? e.message
+      : typeof e === 'string'
+        ? e
+        : ((e as { message?: string; error?: string; reason?: string } | null)?.message ??
+          (e as { error?: string } | null)?.error ??
+          (e as { reason?: string } | null)?.reason ??
+          JSON.stringify(e));
+  if (/not authorized/i.test(raw)) {
+    return `Ce domaine (${location.hostname}) n'est pas autorisé pour la clé ApiRTC. Ajoutez-le dans cloud.apirtc.com, section API.`;
+  }
+  if (/NotAllowed|Permission/i.test(raw)) return 'Accès à la caméra ou au micro refusé.';
+  if (/NotFound|Requested device/i.test(raw)) return 'Aucune caméra ni micro détecté.';
+  return raw;
+}
+
+/** Base commune aux balises <viziew-agent> et <viziew-guest>. */
+export abstract class ViziewCall extends HTMLElement {
+  protected abstract readonly callRole: Role;
+  /** Instance apiRTC à utiliser (défaut : window.apiRTC) */
+  apiRTC?: unknown;
+
+  private $!: ShadowRoot;
+  private room?: Room;
+  private offs: Array<() => void> = [];
+  private state: ConnectionState = 'idle';
+  private localMedia?: { attach: (el: HTMLVideoElement) => void; facing: 'user' | 'environment' };
+  private localVersion = 0;
+  private remote: { camera?: RemoteMedia; screen?: RemoteMedia } = {};
+  private caps: PeerCapabilities | null = null;
+  private ownTorch = false;
+  private canTorch = false;
+  private canFlip = false;
+  private penOn = false;
+  private torchOn = false;
+  private unread = false;
+  private chatOpen = false;
+  private messages: ChatMessage[] = [];
+  private ann!: AnnotationLayer;
+  private pip?: ReturnType<typeof makeDraggable>;
+  private mainKey = '';
+  private pipKey = '';
+  private copyTimer = 0;
+
+  static observedAttributes = ['autostart'];
+
+  connectedCallback() {
+    if (this.$) return;
+    this.$ = this.attachShadow({ mode: 'open' });
+    this.$.innerHTML = `<style>${styles}</style>${this.template()}`;
+    this.bindUi();
+    this.refresh();
+    this.maybeAutostart();
+  }
+
+  /** `autostart` peut être posé après l'insertion de la balise (frameworks, scripts). */
+  attributeChangedCallback() {
+    this.maybeAutostart();
+  }
+
+  private maybeAutostart() {
+    if (this.$ && this.state === 'idle' && this.hasAttribute('autostart')) void this.join();
+  }
+
+  disconnectedCallback() {
+    this.pip?.destroy();
+    void this.teardown();
+  }
+
+  // ---- Gabarit -------------------------------------------------------------
+
+  private q = <T extends Element = HTMLElement>(sel: string) => this.$.querySelector(sel) as T;
+
+  private button(act: Action, label: string, ic: IconName, extra = ''): string {
+    return `<button class="ctl ${extra}" data-act="${act}" aria-label="${label}" title="${label}" ${
+      act === 'hang' || act === 'shot' || act === 'clear' || act === 'flip' ? '' : 'aria-pressed="false"'
+    }>${icon(ic)}</button>`;
+  }
+
+  private template(): string {
+    const agent = this.callRole === 'agent';
+    const controls = agent
+      ? [
+          this.button('mic', 'Couper le micro', 'mic'),
+          this.button('cam', 'Couper la caméra', 'video'),
+          '<span class="sep"></span>',
+          this.button('pen', 'Annoter', 'pen', 'accent'),
+          this.button('clear', 'Effacer les annotations', 'eraser'),
+          this.button('shot', "Capturer l'image", 'camera'),
+          this.button('torch', "Allumer la torche de l'invité", 'torch'),
+          this.button('screen', "Partager l'écran", 'screen'),
+          '<span class="sep"></span>',
+          this.button('chat', T.chat, 'chat'),
+          this.button('hang', "Terminer l'appel", 'hangup', 'danger'),
+        ]
+      : [
+          this.button('mic', 'Couper le micro', 'mic'),
+          this.button('cam', 'Couper la caméra', 'video'),
+          this.button('flip', 'Changer de caméra', 'flip'),
+          this.button('torch', 'Allumer la torche', 'torch'),
+          '<span class="sep"></span>',
+          this.button('chat', T.chat, 'chat'),
+          this.button('hang', "Quitter l'appel", 'hangup', 'danger'),
+        ];
+    return `
+<div class="stage">
+  <div class="frame" id="frame"><video class="main" id="main" autoplay playsinline></video></div>
+  <div class="vfbox" id="vfbox" hidden><i class="vf tl"></i><i class="vf tr"></i><i class="vf bl"></i><i class="vf br"></i></div>
+  <div class="status" id="status" role="status" aria-live="polite"><span class="dot"></span><span id="status-text"></span></div>
+  <div class="pip" id="pip" hidden><video id="pipv" autoplay playsinline></video></div>
+  <div class="shots" id="shots"></div>
+  <div class="bar" id="bar" role="toolbar" aria-label="Commandes de l'appel" hidden>${controls.join('')}</div>
+  <aside class="sheet" id="sheet" aria-label="${T.chat}" inert>
+    <header><h2>${T.chat}</h2><button class="ctl" data-act="chat-close" aria-label="${T.close}">${icon('close')}</button></header>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <form class="compose" id="compose">
+      <input type="text" id="msg-input" placeholder="${T.chatPlaceholder}" aria-label="${T.chatPlaceholder}" autocomplete="off" />
+      <button class="ctl" type="submit" aria-label="${T.send}" title="${T.send}">${icon('send')}</button>
+    </form>
+  </aside>
+  <div class="veil" id="veil"></div>
+</div>`;
+  }
+
+  // ---- Interface -----------------------------------------------------------
+
+  private bindUi() {
+    const main = this.q<HTMLVideoElement>('#main');
+    this.ann = new AnnotationLayer(main);
+    this.q('#frame').appendChild(this.ann.canvas);
+    this.ann.onStroke = (s) => this.room?.sendStroke(s);
+    // Les coins de viseur sont posés dans l'image, pas dans la scène : ils suivent le cadrage réel.
+    this.ann.onLayout = (r) =>
+      Object.assign(this.q('#vfbox').style, {
+        left: `${r.left + 12}px`,
+        top: `${r.top + 12}px`,
+        width: `${Math.max(0, r.width - 24)}px`,
+        height: `${Math.max(0, r.height - 24)}px`,
+      });
+    new ResizeObserver(() => this.ann.layout()).observe(main);
+
+    const stage = this.q('.stage');
+    const bar = this.q('#bar');
+    this.pip = makeDraggable(this.q('#pip'), stage, {
+      // 16px sous la barre + 12px d'air ; la barre peut passer sur deux lignes sur mobile.
+      insets: () => ({ top: 64, bottom: bar.hidden ? 0 : bar.offsetHeight + 12 }),
+    });
+    new ResizeObserver(() => this.pip?.refresh()).observe(bar);
+
+    this.$.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (target) void this.onAction(target.dataset.act as Action | 'chat-close', target);
+    });
+    this.q<HTMLFormElement>('#compose').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = this.q<HTMLInputElement>('#msg-input');
+      const msg = this.room?.sendChat(input.value);
+      if (msg) {
+        this.addMessage(msg);
+        input.value = '';
+      }
+    });
+    this.$.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Escape' && this.chatOpen) this.setChat(false);
+    });
+  }
+
+  private setVeil(html: string) {
+    const v = this.q('#veil');
+    v.innerHTML = html;
+    v.hidden = html === '';
+  }
+
+  private refresh() {
+    const s = this.state;
+    const agent = this.callRole === 'agent';
+    const label =
+      s === 'connecting' ? T.connecting
+      : s === 'waiting' ? (agent ? T.waitingGuest : T.waitingAgent)
+      : s === 'live' ? T.live
+      : s === 'error' ? T.error
+      : '';
+    const status = this.q('#status');
+    status.dataset.state = s;
+    status.hidden = label === '';
+    this.q('#status-text').textContent = label;
+    this.q('#bar').hidden = !(s === 'waiting' || s === 'live' || s === 'connecting');
+
+    if (s === 'idle') {
+      this.setVeil(`<div class="card">
+        <h1>${agent ? T.joinTitleAgent : T.joinTitleGuest}</h1>
+        <p>${agent ? T.joinTextAgent : T.joinTextGuest}</p>
+        <button class="btn primary" data-act="join">${agent ? T.start : T.join}</button></div>`);
+    } else if (s === 'waiting' && agent && this.getAttribute('invite-url')) {
+      this.setVeil(`<div class="card">
+        <h1>${T.inviteTitle}</h1><p>${T.inviteText}</p>
+        <div class="link"><span id="invite">${this.escape(this.getAttribute('invite-url')!)}</span>
+        <button class="btn small primary" data-act="copy">${icon('link', 16)}<span id="copy-label">${T.copy}</span></button></div></div>`);
+    } else if (s === 'ended') {
+      this.setVeil(`<div class="card"><h1>${T.endedTitle}</h1>
+        <button class="btn primary" data-act="join">${agent ? T.start : T.join}</button></div>`);
+    } else if (s === 'error') {
+      this.setVeil(`<div class="card"><h1>${T.error}</h1><p class="err" id="err"></p>
+        <button class="btn primary" data-act="join">${T.retry}</button></div>`);
+    } else this.setVeil('');
+
+    this.syncControls();
+    this.layoutVideos();
+  }
+
+  private escape(s: string) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  private syncControls() {
+    const agent = this.callRole === 'agent';
+    const set = (act: Action, on: { pressed?: boolean; hidden?: boolean; label?: string; ic?: IconName }) => {
+      const b = this.$.querySelector<HTMLButtonElement>(`[data-act="${act}"]`);
+      if (!b) return;
+      if (on.hidden !== undefined) b.hidden = on.hidden;
+      if (on.pressed !== undefined) b.setAttribute('aria-pressed', String(on.pressed));
+      if (on.label) {
+        b.setAttribute('aria-label', on.label);
+        b.title = on.label;
+      }
+      if (on.ic) b.innerHTML = icon(on.ic) + (act === 'chat' && this.unread ? '<i class="badge"></i>' : '');
+    };
+    const mic = this.room?.micEnabled ?? true;
+    const cam = this.room?.cameraEnabled ?? true;
+    set('mic', { pressed: !mic, label: mic ? 'Couper le micro' : 'Activer le micro', ic: mic ? 'mic' : 'micOff' });
+    set('cam', { pressed: !cam, label: cam ? 'Couper la caméra' : 'Activer la caméra', ic: cam ? 'video' : 'videoOff' });
+    set('chat', { pressed: this.chatOpen, ic: 'chat' });
+    if (agent) {
+      const live = Boolean(this.remote.camera);
+      set('pen', { pressed: this.penOn, hidden: !live });
+      set('clear', { hidden: !live });
+      set('shot', { hidden: !live });
+      set('torch', {
+        hidden: !this.caps?.torch,
+        pressed: this.torchOn,
+        label: this.torchOn ? "Éteindre la torche de l'invité" : "Allumer la torche de l'invité",
+      });
+      const sharing = this.room?.sharingScreen ?? false;
+      set('screen', {
+        pressed: sharing,
+        label: sharing ? "Arrêter le partage d'écran" : "Partager l'écran",
+        hidden: !navigator.mediaDevices?.getDisplayMedia,
+      });
+    } else {
+      set('flip', { hidden: !this.canFlip });
+      set('torch', {
+        hidden: !this.canTorch,
+        pressed: this.ownTorch,
+        label: this.ownTorch ? 'Éteindre la torche' : 'Allumer la torche',
+      });
+    }
+  }
+
+  /** Choisit quelle vidéo occupe l'écran et laquelle la vignette. */
+  private layoutVideos() {
+    const local: Source | null = this.localMedia
+      ? {
+          key: `local:${this.localVersion}`,
+          local: true,
+          mirror: this.localMedia.facing === 'user',
+          attach: this.localMedia.attach,
+        }
+      : null;
+    const asSource = (m?: RemoteMedia): Source | null =>
+      m ? { key: m.id, local: false, mirror: false, attach: (el) => m.attach(el) } : null;
+    const guest = this.callRole === 'guest';
+    const { camera, screen } = this.remote;
+    const main = guest ? (asSource(screen) ?? local) : asSource(camera);
+    const side = guest ? (screen ? local : asSource(camera)) : local;
+
+    const mainEl = this.q<HTMLVideoElement>('#main');
+    const pipEl = this.q<HTMLVideoElement>('#pipv');
+    this.place(main, mainEl, 'mainKey');
+    this.place(side, pipEl, 'pipKey');
+    this.q('#frame').classList.toggle('mirror', Boolean(main?.mirror));
+    this.q('#pip').classList.toggle('mirror', Boolean(side?.mirror));
+    this.q('#pip').hidden = !side;
+    this.q('#vfbox').hidden = !main;
+    this.pip?.refresh();
+
+    // Les annotations vivent sur l'image de l'invité : sa caméra, vue par l'agent ou par lui-même.
+    const annotatable = guest ? main === local : Boolean(main);
+    this.ann.canvas.hidden = !annotatable;
+    this.ann.setEnabled(!guest && this.penOn && annotatable);
+  }
+
+  private place(src: Source | null, el: HTMLVideoElement, slot: 'mainKey' | 'pipKey') {
+    if (!src) {
+      el.srcObject = null;
+      this[slot] = '';
+      return;
+    }
+    el.muted = src.local;
+    if (this[slot] === src.key) return;
+    this[slot] = src.key;
+    src.attach(el);
+    void el.play?.().catch(() => undefined);
+  }
+
+  // ---- Actions -------------------------------------------------------------
+
+  private async onAction(act: Action | 'chat-close' | 'join' | 'copy', target: HTMLElement) {
+    const room = this.room;
+    try {
+      switch (act) {
+        case 'join': return void (await this.join());
+        case 'copy': return void (await this.copyInvite(target));
+        case 'mic': room?.toggleMic(); break;
+        case 'cam': room?.toggleCamera(); break;
+        case 'flip': await room?.switchCamera(); break;
+        case 'torch':
+          if (this.callRole === 'agent') {
+            this.torchOn = !this.torchOn;
+            room?.requestTorch(this.torchOn);
+          } else {
+            this.ownTorch = !this.ownTorch;
+            await room?.setTorch(this.ownTorch);
+          }
+          break;
+        case 'chat': this.setChat(!this.chatOpen); break;
+        case 'chat-close': this.setChat(false); break;
+        case 'screen':
+          if (room?.sharingScreen) await room.stopScreenShare();
+          else await room?.startScreenShare();
+          break;
+        case 'pen': this.penOn = !this.penOn; break;
+        case 'clear': this.ann.clear(); room?.sendClear(); break;
+        case 'shot': await this.snapshot(); break;
+        case 'hang': await this.teardown(); this.emit('viziew-ended'); break;
+      }
+    } catch (e) {
+      this.emit('viziew-error', e);
+    }
+    this.syncControls();
+    this.layoutVideos();
+  }
+
+  private async copyInvite(btn: HTMLElement) {
+    const url = this.getAttribute('invite-url');
+    if (!url) return;
+    await navigator.clipboard?.writeText(url).catch(() => undefined);
+    const label = btn.querySelector('#copy-label');
+    if (label) label.textContent = T.copied;
+    clearTimeout(this.copyTimer);
+    this.copyTimer = window.setTimeout(() => {
+      if (label) label.textContent = T.copy;
+    }, 2000);
+  }
+
+  private async snapshot() {
+    const cam = this.remote.camera;
+    if (!cam) return;
+    const uri = await cam.snapshot();
+    const img = new Image();
+    img.src = uri;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    if (!this.ann.isEmpty) ctx.drawImage(this.ann.canvas, 0, 0, c.width, c.height);
+    this.addShot(c.toDataURL('image/jpeg', 0.9));
+  }
+
+  private addShot(dataUri: string) {
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb';
+    const name = `viziew-${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
+    wrap.innerHTML = `<img alt="Capture" src="${dataUri}" />
+      <div class="acts"><a href="${dataUri}" download="${name}" aria-label="Télécharger">${icon('download', 16)}</a>
+      <button aria-label="Supprimer">${icon('close', 16)}</button></div>`;
+    wrap.querySelector('button')!.addEventListener('click', () => wrap.remove());
+    this.q('#shots').appendChild(wrap);
+  }
+
+  private setChat(open: boolean) {
+    this.chatOpen = open;
+    const sheet = this.q<HTMLElement>('#sheet');
+    sheet.toggleAttribute('data-open', open);
+    sheet.inert = !open;
+    if (open) {
+      this.unread = false;
+      this.q<HTMLInputElement>('#msg-input').focus({ preventScroll: true });
+    }
+    this.syncControls();
+  }
+
+  private addMessage(msg: ChatMessage) {
+    this.messages.push(msg);
+    const list = this.q('#msgs');
+    list.querySelector('.empty')?.remove();
+    const el = document.createElement('div');
+    el.className = `msg ${msg.from === 'me' ? 'me' : ''}`;
+    el.textContent = msg.text;
+    list.appendChild(el);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  // ---- Cycle de vie --------------------------------------------------------
+
+  async join() {
+    const apiKey = this.getAttribute('api-key');
+    const name = this.getAttribute('room');
+    if (!apiKey || !name) {
+      this.fail(new Error('Attributs api-key et room requis'));
+      return;
+    }
+    if (this.state === 'connecting') return;
+    this.state = 'connecting';
+    this.refresh();
+    await this.teardown(false);
+    try {
+      const client = createViziewClient({
+        apiKey,
+        apiRTC: this.apiRTC,
+        cloudUrl: this.getAttribute('cloud-url') ?? undefined,
+      });
+      const room = await client.createRoom({ room: name, role: this.callRole });
+      this.room = room;
+      this.wire(room);
+      await room.join();
+      this.canFlip = await room.canSwitchCamera();
+      this.canTorch = await room.torchSupported();
+      this.q('#msgs').innerHTML = `<p class="empty">${T.chatEmpty}</p>`;
+      this.refresh();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private fail(e: unknown) {
+    this.state = 'error';
+    this.refresh();
+    const err = this.q('#err');
+    if (err) err.textContent = describeError(e);
+    this.emit('viziew-error', e);
+  }
+
+  private wire(room: Room) {
+    const on = <K extends Parameters<Room['on']>[0]>(ev: K, fn: Parameters<Room['on']>[1]) =>
+      this.offs.push(room.on(ev, fn as never));
+    on('state', (s) => {
+      this.state = s as ConnectionState;
+      this.refresh();
+      this.emit('viziew-state', this.state);
+    });
+    on('local-media', (m) => {
+      this.localMedia = m as typeof this.localMedia;
+      this.localVersion++;
+      this.layoutVideos();
+    });
+    on('remote-media', (m) => {
+      const media = m as RemoteMedia;
+      this.remote[media.kind] = media;
+      this.refresh();
+    });
+    on('remote-media-removed', (m) => {
+      const { id, kind } = m as { id: string; kind: 'camera' | 'screen' };
+      if (this.remote[kind]?.id === id) delete this.remote[kind];
+      if (kind === 'camera') this.caps = null;
+      this.refresh();
+    });
+    on('peer-capabilities', (c) => {
+      this.caps = c as PeerCapabilities;
+      this.syncControls();
+    });
+    on('chat', (m) => {
+      this.addMessage(m as ChatMessage);
+      if (!this.chatOpen) {
+        this.unread = true;
+        this.syncControls();
+      }
+    });
+    on('stroke', (s) => this.ann.addRemote(s as never));
+    on('strokes-clear', () => this.ann.clear());
+  }
+
+  private async teardown(keepState = true) {
+    this.offs.splice(0).forEach((off) => off());
+    const room = this.room;
+    this.room = undefined;
+    this.remote = {};
+    this.localMedia = undefined;
+    this.caps = null;
+    this.mainKey = this.pipKey = '';
+    this.penOn = this.torchOn = this.ownTorch = false;
+    this.ann?.clear();
+    if (room) await room.leave().catch(() => undefined);
+    if (keepState && this.$) {
+      this.state = room ? 'ended' : this.state;
+      this.refresh();
+    }
+  }
+
+  private emit(name: string, detail?: unknown) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+}
+
+export class ViziewAgent extends ViziewCall {
+  protected readonly callRole = 'agent' as const;
+}
+
+export class ViziewGuest extends ViziewCall {
+  protected readonly callRole = 'guest' as const;
+}
