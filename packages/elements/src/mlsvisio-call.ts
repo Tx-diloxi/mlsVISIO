@@ -103,7 +103,7 @@ export abstract class MlsVisioCall extends HTMLElement {
   private pipKey = '';
   private copyTimer = 0;
 
-  static observedAttributes = ['autostart'];
+  static observedAttributes = ['autostart', 'room', 'api-key'];
 
   connectedCallback() {
     if (this.$) return;
@@ -111,6 +111,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     this.$.innerHTML = `<style>${styles}</style>${this.template()}`;
     this.bindUi();
     this.refresh();
+    window.addEventListener('online', this.onOnline);
     this.maybeAutostart();
   }
 
@@ -120,11 +121,42 @@ export abstract class MlsVisioCall extends HTMLElement {
   }
 
   private maybeAutostart() {
-    if (this.$ && this.state === 'idle' && this.hasAttribute('autostart')) void this.join();
+    if (!this.$ || this.state !== 'idle') return;
+    if (!this.getAttribute('api-key') || !this.getAttribute('room')) return;
+    if (this.hasAttribute('autostart') || this.hasSession()) void this.join();
   }
+
+  // ---- Reprise de session ----------------------------------------------------
+  // Un rechargement de page ou une coupure réseau ramène dans la même salle, sans nouveau lien.
+
+  private sessionKey() {
+    return `mlsvisio:${this.getAttribute('room')}:${this.callRole}`;
+  }
+
+  private hasSession() {
+    try {
+      return sessionStorage.getItem(this.sessionKey()) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private setSession(on: boolean) {
+    try {
+      if (on) sessionStorage.setItem(this.sessionKey(), '1');
+      else sessionStorage.removeItem(this.sessionKey());
+    } catch {
+      /* stockage indisponible : pas de reprise */
+    }
+  }
+
+  private onOnline = () => {
+    if (this.state === 'error' && this.hasSession()) void this.join();
+  };
 
   disconnectedCallback() {
     this.pip?.destroy();
+    window.removeEventListener('online', this.onOnline);
     void this.teardown();
   }
 
@@ -398,7 +430,7 @@ export abstract class MlsVisioCall extends HTMLElement {
         case 'pen': this.penOn = !this.penOn; break;
         case 'clear': this.ann.clear(); room?.sendClear(); break;
         case 'shot': await this.snapshot(); break;
-        case 'hang': await this.teardown(); this.emit('mlsvisio-ended'); break;
+        case 'hang': this.setSession(false); await this.teardown(); this.emit('mlsvisio-ended'); break;
       }
     } catch (e) {
       this.emit('mlsvisio-error', e);
@@ -562,6 +594,7 @@ export abstract class MlsVisioCall extends HTMLElement {
       this.room = room;
       this.wire(room);
       await room.join();
+      this.setSession(true);
       this.canFlip = await room.canSwitchCamera();
       this.canTorch = await room.torchSupported();
       this.q('#msgs').innerHTML = `<p class="empty">${T.chatEmpty}</p>`;
