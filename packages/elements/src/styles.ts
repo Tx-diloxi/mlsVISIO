@@ -98,15 +98,25 @@ button { font: inherit; color: inherit; }
 .thumb .big img { display: block; width: 100%; max-height: 50vh; object-fit: contain; }
 .thumb:hover .big, .thumb:focus-within .big { opacity: 1; transform: none; }
 
+/* Notifications : en haut à droite, 320px au plus, 3 au maximum */
+.toasts { position: absolute; top: 24px; right: 24px; z-index: 7; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(320px, calc(100% - 48px)); pointer-events: none; }
 .toast {
-  position: absolute; top: 24px; left: 50%; z-index: 7; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
-  padding: 12px 16px; border-radius: 12px; background: var(--glass); color: var(--mlsvisio-text);
+  pointer-events: auto; display: flex; align-items: flex-start; gap: 12px; max-width: 100%; padding: 12px 16px; border-radius: 16px;
+  background: var(--glass); color: var(--mlsvisio-text);
   backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
   box-shadow: 0 12px 32px rgba(0,0,0,.4), 0 0 0 1px var(--line);
-  opacity: 0; transform: translate(-50%, -8px); visibility: hidden; pointer-events: none;
-  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease), visibility 0s linear 0.2s;
+  animation: toast-in 0.22s var(--ease);
+  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease), background-color 0.16s var(--ease);
 }
-.toast[data-show] { opacity: 1; transform: translate(-50%, 0); visibility: visible; transition: opacity 0.2s var(--ease), transform 0.2s var(--ease), visibility 0s; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(12px); } }
+.toast svg { flex: none; margin-top: 2px; color: var(--mlsvisio-text-2); }
+.toast .body { min-width: 0; display: flex; flex-direction: column; }
+.toast .who { font-weight: 500; font-size: 13px; line-height: 1.4; color: var(--mlsvisio-text-2); }
+.toast .txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.toast.action { cursor: pointer; }
+.toast.action:hover { background: rgba(44, 45, 48, 0.8); }
+.toast.action:focus-visible { outline: 2px solid var(--mlsvisio-accent); outline-offset: 2px; }
+.toast[data-leaving] { opacity: 0; transform: translateX(8px); }
 .flash { position: absolute; inset: 0; z-index: 6; background: #fff; opacity: 0; pointer-events: none; }
 .thumb .acts a, .thumb .acts button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: rgba(255,255,255,.14); color: var(--mlsvisio-text); cursor: pointer; }
 
@@ -157,7 +167,8 @@ input::placeholder { color: var(--mlsvisio-text-3); }
   .sheet, .sheet[data-open] { transition: opacity 0.2s linear, visibility 0s; transform: none; opacity: 0; }
   .sheet[data-open] { opacity: 1; }
   .ctl, .btn { transition: none; }
-  .toast, .toast[data-show] { transform: translateX(-50%); transition: opacity 0.2s linear, visibility 0s; }
+  .toast { animation: none; transition: opacity 0.2s linear; }
+  .toast[data-leaving] { transform: none; }
   .thumb .big { transform: none; transition: opacity 0.16s linear; }
 }
 @media (prefers-reduced-transparency: reduce) {

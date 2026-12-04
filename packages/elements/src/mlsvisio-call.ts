@@ -35,6 +35,9 @@ const T = {
   chatPlaceholder: 'Écrire un message',
   send: 'Envoyer',
   close: 'Fermer',
+  switching: 'Changement de caméra',
+  whoAgent: 'Agent',
+  whoGuest: 'Invité',
   photoTaken: 'Votre interlocuteur a pris une photo',
   photoFail: 'Capture impossible, réessayez',
   photoAlt: "Photo de l'invité",
@@ -91,6 +94,7 @@ export abstract class MlsVisioCall extends HTMLElement {
   private penOn = false;
   private torchOn = false;
   private unread = false;
+  private switching = false;
   private chatOpen = false;
   private messages: ChatMessage[] = [];
   private ann!: AnnotationLayer;
@@ -176,7 +180,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     </form>
   </aside>
   <div class="flash" id="flash"></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toasts" id="toasts" role="log" aria-live="polite"></div>
   <div class="veil" id="veil"></div>
 </div>`;
   }
@@ -233,14 +237,16 @@ export abstract class MlsVisioCall extends HTMLElement {
   private refresh() {
     const s = this.state;
     const agent = this.callRole === 'agent';
+    const switching = this.switching && s === 'live';
     const label =
       s === 'connecting' ? T.connecting
       : s === 'waiting' ? (agent ? T.waitingGuest : T.waitingAgent)
+      : switching ? T.switching
       : s === 'live' ? T.live
       : s === 'error' ? T.error
       : '';
     const status = this.q('#status');
-    status.dataset.state = s;
+    status.dataset.state = switching ? 'waiting' : s;
     status.hidden = label === '';
     this.q('#status-text').textContent = label;
     this.q('#bar').hidden = !(s === 'waiting' || s === 'live' || s === 'connecting');
@@ -426,7 +432,7 @@ export abstract class MlsVisioCall extends HTMLElement {
       shot.set(await cam.snapshot({ highRes: true }));
     } catch {
       shot.remove();
-      this.toast(T.photoFail, 'camera');
+      this.toast(T.photoFail);
     }
   }
 
@@ -454,15 +460,51 @@ export abstract class MlsVisioCall extends HTMLElement {
     };
   }
 
-  private toastTimer = 0;
+  /**
+   * Notification en haut à droite : au plus 3 empilées, taille bornée (texte coupé à 2 lignes),
+   * disparition automatique. `onClick` rend la notification cliquable (ex. ouvrir le chat).
+   */
+  private toast(
+    text: string,
+    opts: { icon?: IconName; title?: string; onClick?: () => void; ms?: number } = {},
+  ) {
+    const stack = this.q('#toasts');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `${icon(opts.icon ?? 'camera', 16)}<div class="body"><b class="who" hidden></b><span class="txt"></span></div>`;
+    const who = el.querySelector<HTMLElement>('.who')!;
+    if (opts.title) {
+      who.textContent = opts.title;
+      who.hidden = false;
+    }
+    el.querySelector('.txt')!.textContent = text.length > 160 ? `${text.slice(0, 159)}…` : text;
 
-  private toast(text: string, ic: IconName = 'camera') {
-    const t = this.q('#toast');
-    t.innerHTML = `${icon(ic, 16)}<span></span>`;
-    t.querySelector('span')!.textContent = text;
-    t.setAttribute('data-show', '');
-    clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => t.removeAttribute('data-show'), 3200);
+    let timer = 0;
+    const dismiss = () => {
+      clearTimeout(timer);
+      if (!el.isConnected || el.hasAttribute('data-leaving')) return;
+      el.setAttribute('data-leaving', '');
+      setTimeout(() => el.remove(), 200);
+    };
+    if (opts.onClick) {
+      el.classList.add('action');
+      el.tabIndex = 0;
+      el.setAttribute('role', 'button');
+      const go = () => {
+        opts.onClick!();
+        dismiss();
+      };
+      el.addEventListener('click', go);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          go();
+        }
+      });
+    }
+    stack.appendChild(el);
+    while (stack.children.length > 3) stack.firstElementChild?.remove();
+    timer = window.setTimeout(dismiss, opts.ms ?? 4000);
   }
 
   /** Éclair bref de l'écran à la prise de vue (supprimé si le mouvement est réduit). */
@@ -553,12 +595,21 @@ export abstract class MlsVisioCall extends HTMLElement {
     on('remote-media', (m) => {
       const media = m as RemoteMedia;
       this.remote[media.kind] = media;
+      if (media.kind === 'camera') this.switching = false;
       this.refresh();
     });
     on('remote-media-removed', (m) => {
       const { id, kind } = m as { id: string; kind: 'camera' | 'screen' };
       if (this.remote[kind]?.id === id) delete this.remote[kind];
-      if (kind === 'camera') this.caps = null;
+      if (kind === 'camera') {
+        this.caps = null;
+        this.switching = false;
+      }
+      this.refresh();
+    });
+    // Le pair change de caméra : on garde la dernière image et on l'indique, sans parler de déconnexion.
+    on('peer-switching', () => {
+      this.switching = true;
       this.refresh();
     });
     on('peer-capabilities', (c) => {
@@ -566,10 +617,17 @@ export abstract class MlsVisioCall extends HTMLElement {
       this.syncControls();
     });
     on('chat', (m) => {
-      this.addMessage(m as ChatMessage);
+      const msg = m as ChatMessage;
+      this.addMessage(msg);
       if (!this.chatOpen) {
         this.unread = true;
         this.syncControls();
+        this.toast(msg.text, {
+          icon: 'chat',
+          title: this.callRole === 'agent' ? T.whoGuest : T.whoAgent,
+          onClick: () => this.setChat(true),
+          ms: 5000,
+        });
       }
     });
     on('stroke', (s) => this.ann.addRemote(s as never));

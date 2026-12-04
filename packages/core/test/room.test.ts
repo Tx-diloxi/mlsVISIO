@@ -84,6 +84,37 @@ describe('Room', () => {
     expect(media.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['camera', 'screen', 'screen']);
   });
 
+  it("ne traite pas un changement de caméra du pair comme une déconnexion", async () => {
+    vi.useFakeTimers();
+    const f = fakeApi();
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({ room: 'r1', role: 'agent' });
+    const removed = vi.fn();
+    const added = vi.fn();
+    room.on('remote-media-removed', removed);
+    room.on('remote-media', added);
+    const add = (id: number) => {
+      f.convHandlers['streamListChanged']!({ isRemote: true, listEventType: 'added', streamId: id, contact: f.peer });
+      f.convHandlers['streamAdded']!({ streamId: id, attachToElement: vi.fn(), takeSnapshot: vi.fn() });
+    };
+    add(1);
+    // L'invité annonce son changement puis son flux disparaît et revient avec un autre identifiant.
+    f.sessionHandlers['contactData']!({ sender: f.peer, content: { v: 1, t: 'switching' } });
+    f.convHandlers['streamRemoved']!({ streamId: 1 });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(removed).not.toHaveBeenCalled();
+    expect(room.state).toBe('live');
+    add(2);
+    expect(added).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(removed).not.toHaveBeenCalled();
+    // Sans retour du flux, c'est bien un départ.
+    f.convHandlers['streamRemoved']!({ streamId: 2 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(room.state).toBe('waiting');
+    vi.useRealTimers();
+  });
+
   it('reçoit le chat du pair et ignore les autres expéditeurs', async () => {
     const f = fakeApi();
     const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({

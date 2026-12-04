@@ -32,6 +32,9 @@ export class Room extends Emitter<RoomEvents> {
   private facing: Facing;
   private _state: ConnectionState = 'idle';
   private offData?: () => void;
+  /** Disparition de la caméra du pair en attente de confirmation (changement de caméra, micro-coupure) */
+  private goneTimer: ReturnType<typeof setTimeout> | null = null;
+  private peerSwitching = false;
 
   constructor(
     private api: ApiRTC,
@@ -107,7 +110,12 @@ export class Room extends Emitter<RoomEvents> {
       const id = String(stream.streamId);
       const kind = this.kinds.get(id) ?? 'camera';
       this.remoteIds.set(id, kind);
-      if (kind === 'camera') this.setState('live');
+      if (kind === 'camera') {
+        // Le flux revient : c'était un changement de caméra, pas un départ.
+        this.cancelGone();
+        this.peerSwitching = false;
+        this.setState('live');
+      }
       this.emit('remote-media', {
         id,
         kind,
@@ -120,12 +128,38 @@ export class Room extends Emitter<RoomEvents> {
       const kind = this.remoteIds.get(id) ?? 'camera';
       this.remoteIds.delete(id);
       this.kinds.delete(id);
-      this.emit('remote-media-removed', { id, kind });
       if (kind === 'camera' && ![...this.remoteIds.values()].includes('camera')) {
+        // Le dernier flux caméra disparaît : on laisse un délai de grâce avant de parler de départ.
+        // Un changement de caméra annoncé en laisse davantage (la caméra met du temps à s'ouvrir).
+        this.scheduleGone(id, kind);
+        return;
+      }
+      this.emit('remote-media-removed', { id, kind });
+    });
+  }
+
+  private goneArgs: [string, MediaKind] | null = null;
+
+  private scheduleGone(id: string, kind: MediaKind) {
+    this.cancelGone();
+    this.goneArgs = [id, kind];
+    this.goneTimer = setTimeout(
+      () => {
+        this.goneTimer = null;
+        this.goneArgs = null;
+        this.peerSwitching = false;
+        this.emit('remote-media-removed', { id, kind });
         this.peer = null;
         if (this._state === 'live') this.setState('waiting');
-      }
-    });
+      },
+      this.peerSwitching ? 10000 : 1500,
+    );
+  }
+
+  private cancelGone() {
+    if (this.goneTimer) clearTimeout(this.goneTimer);
+    this.goneTimer = null;
+    this.goneArgs = null;
   }
 
   private bindData() {
@@ -158,6 +192,12 @@ export class Room extends Emitter<RoomEvents> {
         break;
       case 'photo':
         this.emit('photo-taken', undefined);
+        break;
+      case 'switching':
+        this.peerSwitching = true;
+        // Le message peut arriver après la disparition du flux : on rallonge alors le délai de grâce.
+        if (this.goneArgs) this.scheduleGone(...this.goneArgs);
+        this.emit('peer-switching', undefined);
         break;
       case 'torch':
         if (this.role === 'guest') void this.setTorch(msg.on).catch(() => undefined);
@@ -250,6 +290,8 @@ export class Room extends Emitter<RoomEvents> {
       if (next) attempts.push({ deviceId: { exact: next.deviceId } });
     }
 
+    // Prévenir le pair : son écran garde la dernière image au lieu d'afficher une déconnexion.
+    this.send({ v: 1, t: 'switching' });
     // Les mobiles n'ouvrent généralement qu'une caméra à la fois : on libère d'abord.
     await this.conversation.unpublish(old).catch(() => undefined);
     old.release?.();
@@ -378,6 +420,7 @@ export class Room extends Emitter<RoomEvents> {
 
   async leave(): Promise<void> {
     this.offData?.();
+    this.cancelGone();
     await this.stopScreenShare();
     try {
       await this.conversation?.leave();

@@ -49,6 +49,8 @@ export interface RoomEvents {
   chat: ChatMessage;
   stroke: Stroke;
   'strokes-clear': undefined;
+  /** Le pair change de caméra : son flux va disparaître puis revenir, ce n'est pas une déconnexion */
+  'peer-switching': undefined;
   /** L'agent vient de prendre une photo de la caméra de l'invité */
   'photo-taken': undefined;
   error: Error;
@@ -81,4 +83,5 @@ export type WireMessage =
   | { v: 1; t: 'stroke'; stroke: Stroke }
   | { v: 1; t: 'clear' }
   | { v: 1; t: 'photo' }
+  | { v: 1; t: 'switching' }
   | { v: 1; t: 'torch'; on: boolean };
