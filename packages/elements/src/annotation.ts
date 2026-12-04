@@ -17,7 +17,7 @@ export class AnnotationLayer {
   pinMode = false;
   onPin?: (p: Point) => void;
   enabled = false;
-  color = '#f0b94a';
+  color = '#ffd60a';
   onStroke?: (stroke: Stroke) => void;
   /** Rectangle de l'image affichée, en px dans le conteneur */
   onLayout?: (rect: { left: number; top: number; width: number; height: number }) => void;
@@ -182,7 +182,7 @@ export class AnnotationLayer {
       ctx.arc(at(p).x, at(p).y, 4 * dpr, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.font = `500 ${13 * dpr}px Figtree, system-ui, sans-serif`;
+    ctx.font = `500 ${13 * dpr}px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const l of m.lines) {
@@ -233,7 +233,7 @@ export class AnnotationLayer {
       ctx.beginPath();
       ctx.arc(x, y, 3 * dpr, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = `500 ${12 * dpr}px Figtree, system-ui, sans-serif`;
+      ctx.font = `500 ${12 * dpr}px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(String(i + 1), x, y - 22 * dpr);
       ctx.restore();

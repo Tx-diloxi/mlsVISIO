@@ -35,6 +35,7 @@ const T = {
   retry: 'Réessayer',
   chat: 'Messages',
   chatEmpty: 'Aucun message pour le moment',
+  offline: 'Hors ligne',
   chatPlaceholder: 'Écrire un message',
   send: 'Envoyer',
   close: 'Fermer',
@@ -114,6 +115,7 @@ export abstract class MlsVisioCall extends HTMLElement {
   private weak = false;
   private chatOpen = false;
   private messages: ChatMessage[] = [];
+  private lastMsgEl?: HTMLElement;
   private ann!: AnnotationLayer;
   private pip?: ReturnType<typeof makeDraggable>;
   private mainKey = '';
@@ -227,11 +229,15 @@ export abstract class MlsVisioCall extends HTMLElement {
   ${tools}
   <div class="bar" id="bar" role="toolbar" aria-label="Commandes de l'appel" hidden>${controls.join('')}</div>
   <aside class="sheet" id="sheet" aria-label="${T.chat}" inert>
-    <header><h2>${T.chat}</h2><button class="ctl" data-act="chat-close" aria-label="${T.close}">${icon('close')}</button></header>
+    <header>
+      <div class="who"><span class="avatar" aria-hidden="true">${agent ? T.whoGuest[0] : T.whoAgent[0]}</span>
+        <div><h2>${agent ? T.whoGuest : T.whoAgent}</h2><small id="peer-sub"></small></div></div>
+      <button class="ctl" data-act="chat-close" aria-label="${T.close}">${icon('close')}</button>
+    </header>
     <div class="msgs" id="msgs" aria-live="polite"></div>
     <form class="compose" id="compose">
       <input type="text" id="msg-input" placeholder="${T.chatPlaceholder}" aria-label="${T.chatPlaceholder}" autocomplete="off" />
-      <button class="ctl" type="submit" aria-label="${T.send}" title="${T.send}">${icon('send')}</button>
+      <button class="send" type="submit" id="send" aria-label="${T.send}" title="${T.send}" disabled>${icon('arrowUp')}</button>
     </form>
   </aside>
   <div class="flash" id="flash"></div>
@@ -295,7 +301,11 @@ export abstract class MlsVisioCall extends HTMLElement {
       if (msg) {
         this.addMessage(msg);
         input.value = '';
+        this.q<HTMLButtonElement>('#send').disabled = true;
       }
+    });
+    this.q<HTMLInputElement>('#msg-input').addEventListener('input', (e) => {
+      this.q<HTMLButtonElement>('#send').disabled = !(e.target as HTMLInputElement).value.trim();
     });
     this.$.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Escape' && this.chatOpen) this.setChat(false);
@@ -320,6 +330,9 @@ export abstract class MlsVisioCall extends HTMLElement {
       : s === 'live' ? T.live
       : s === 'error' ? T.error
       : '';
+    const sub = this.q('#peer-sub');
+    sub.textContent = this.remote.camera ? T.live : T.offline;
+    sub.dataset.on = this.remote.camera ? '1' : '';
     const status = this.q('#status');
     status.dataset.state = switching || (s === 'live' && this.weak) ? 'waiting' : s;
     status.hidden = label === '';
@@ -654,10 +667,22 @@ export abstract class MlsVisioCall extends HTMLElement {
     this.messages.push(msg);
     const list = this.q('#msgs');
     list.querySelector('.empty')?.remove();
+    const prev = this.messages.length > 1 ? this.messages[this.messages.length - 2]! : null;
+    // Heure affichée au premier message et après une pause de plus de 5 minutes.
+    if (!prev || msg.at - prev.at > 5 * 60_000) {
+      const stamp = document.createElement('div');
+      stamp.className = 'stamp';
+      stamp.textContent = new Date(msg.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      list.appendChild(stamp);
+    }
+    // Messages consécutifs du même expéditeur : regroupés, seul le dernier a l'angle en pointe.
+    const cont = Boolean(prev && prev.from === msg.from && msg.at - prev.at < 5 * 60_000 && this.lastMsgEl);
+    this.lastMsgEl?.classList.toggle('last', !cont);
     const el = document.createElement('div');
-    el.className = `msg ${msg.from === 'me' ? 'me' : ''}`;
+    el.className = `msg ${msg.from === 'me' ? 'me' : 'peer'} last${cont ? ' cont' : ''}`;
     el.textContent = msg.text;
     list.appendChild(el);
+    this.lastMsgEl = el;
     list.scrollTop = list.scrollHeight;
   }
 
@@ -691,7 +716,8 @@ export abstract class MlsVisioCall extends HTMLElement {
       this.setSession(true);
       this.canFlip = await room.canSwitchCamera();
       this.canTorch = await room.torchSupported();
-      this.q('#msgs').innerHTML = `<p class="empty">${T.chatEmpty}</p>`;
+      this.lastMsgEl = undefined;
+      this.q('#msgs').innerHTML = `<div class="empty">${icon('chat', 28)}<p>${T.chatEmpty}</p></div>`;
       this.refresh();
     } catch (e) {
       this.fail(e);
