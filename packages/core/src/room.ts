@@ -1,4 +1,5 @@
 import { Emitter } from './emitter';
+import { qualityLevel, type Quality } from './quality';
 import type {
   ApiRTC,
   ChatMessage,
@@ -90,6 +91,34 @@ export class Room extends Emitter<RoomEvents> {
     }
   }
 
+  private quality: Quality = 'good';
+  private pendingQuality: Quality | null = null;
+
+  /** Lisse la qualité (deux mesures identiques d'affilée) puis réduit ou rétablit la vidéo envoyée. */
+  private onStats(stats: unknown) {
+    const level = qualityLevel(stats);
+    if (!level || level === this.quality) {
+      this.pendingQuality = null;
+      return;
+    }
+    if (this.pendingQuality !== level) {
+      this.pendingQuality = level;
+      return;
+    }
+    this.pendingQuality = null;
+    const wasPoor = this.quality === 'poor';
+    this.quality = level;
+    this.emit('quality', level);
+    if (level === 'poor' || wasPoor) {
+      // Le son passe avant l'image : on allège la vidéo envoyée tant que la liaison est mauvaise.
+      const video =
+        level === 'poor'
+          ? { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 12 } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+      void Promise.resolve(this.local?.applyConstraints?.({ video })).catch(() => undefined);
+    }
+  }
+
   private bindConversation() {
     const c = this.conversation;
     c.on('streamListChanged', (info: ApiRTC) => {
@@ -107,6 +136,7 @@ export class Room extends Emitter<RoomEvents> {
         this.send({ v: 1, t: 'hello' });
       }
     });
+    c.on('callStatsUpdate', (e: ApiRTC) => this.onStats(e?.stats));
     c.on('streamAdded', (stream: ApiRTC) => {
       const id = String(stream.streamId);
       const kind = this.kinds.get(id) ?? 'camera';

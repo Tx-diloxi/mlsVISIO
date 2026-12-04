@@ -153,10 +153,14 @@ input::placeholder { color: var(--mlsvisio-text-3); }
 .btn.primary { background: var(--mlsvisio-accent); color: var(--mlsvisio-on-accent); }
 .btn.primary:hover { background: #f5c565; }
 .btn.small { height: 36px; padding: 0 12px; border-radius: 10px; }
-.err { color: #e58a85; }
+.err { color: #e58a85; white-space: pre-line; }
 
 @media (max-width: 560px) {
   .ctl { width: 44px; height: 44px; flex: none; }
+  /* Invité sur mobile : cibles tactiles larges, à portée du pouce, au-dessus de la barre système. */
+  .stage.guest .bar { bottom: max(16px, env(safe-area-inset-bottom)); gap: 8px; padding: 10px; }
+  .stage.guest .ctl { width: 56px; height: 56px; border-radius: 18px; }
+  .stage.guest .ctl[data-act="torch"] { background: rgba(255, 255, 255, 0.14); }
   .bar { flex-wrap: wrap; justify-content: center; width: max-content; }
   .bar .sep { display: none; }
   .link { flex-direction: column; align-items: stretch; padding: 12px; }

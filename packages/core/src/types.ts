@@ -57,6 +57,8 @@ export interface RoomEvents {
   stroke: Stroke;
   'strokes-clear': undefined;
   pins: Pin[];
+  /** Qualité de la liaison, lissée : « poor » réduit automatiquement la vidéo */
+  quality: 'good' | 'fair' | 'poor';
   /** Le pair change de caméra : son flux va disparaître puis revenir, ce n'est pas une déconnexion */
   'peer-switching': undefined;
   /** L'agent vient de prendre une photo de la caméra de l'invité */

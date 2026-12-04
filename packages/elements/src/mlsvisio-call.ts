@@ -37,6 +37,8 @@ const T = {
   send: 'Envoyer',
   close: 'Fermer',
   switching: 'Changement de caméra',
+  weak: 'Connexion faible',
+  weakToast: 'Connexion faible : la vidéo est allégée pour garder le son.',
   whoAgent: 'Agent',
   whoGuest: 'Invité',
   photoTaken: 'Votre interlocuteur a pris une photo',
@@ -70,8 +72,13 @@ function describeError(e: unknown): string {
   if (/not authorized/i.test(raw)) {
     return `Ce domaine (${location.hostname}) n'est pas autorisé pour la clé ApiRTC. Ajoutez-le dans cloud.apirtc.com, section API.`;
   }
-  if (/NotAllowed|Permission/i.test(raw)) return 'Accès à la caméra ou au micro refusé.';
-  if (/NotFound|Requested device/i.test(raw)) return 'Aucune caméra ni micro détecté.';
+  if (/NotAllowed|Permission|denied/i.test(raw)) {
+    return "L'accès à la caméra ou au micro est refusé.\nTouchez le cadenas à gauche de l'adresse, autorisez la caméra et le micro, puis réessayez.";
+  }
+  if (/NotFound|Requested device/i.test(raw)) return 'Aucune caméra ni micro détecté.\nBranchez-en un, puis réessayez.';
+  if (/NotReadable|TrackStart|in use/i.test(raw)) {
+    return "La caméra est utilisée par une autre application.\nFermez-la, puis réessayez.";
+  }
   return raw;
 }
 
@@ -98,6 +105,7 @@ export abstract class MlsVisioCall extends HTMLElement {
   private torchOn = false;
   private unread = false;
   private switching = false;
+  private weak = false;
   private chatOpen = false;
   private messages: ChatMessage[] = [];
   private ann!: AnnotationLayer;
@@ -112,6 +120,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     if (this.$) return;
     this.$ = this.attachShadow({ mode: 'open' });
     this.$.innerHTML = `<style>${styles}</style>${this.template()}`;
+    this.q('.stage').classList.add(this.callRole);
     this.bindUi();
     this.refresh();
     window.addEventListener('online', this.onOnline);
@@ -290,11 +299,12 @@ export abstract class MlsVisioCall extends HTMLElement {
       s === 'connecting' ? T.connecting
       : s === 'waiting' ? (agent ? T.waitingGuest : T.waitingAgent)
       : switching ? T.switching
+      : s === 'live' && this.weak ? T.weak
       : s === 'live' ? T.live
       : s === 'error' ? T.error
       : '';
     const status = this.q('#status');
-    status.dataset.state = switching ? 'waiting' : s;
+    status.dataset.state = switching || (s === 'live' && this.weak) ? 'waiting' : s;
     status.hidden = label === '';
     this.q('#status-text').textContent = label;
     this.q('#bar').hidden = !(s === 'waiting' || s === 'live' || s === 'connecting');
@@ -600,6 +610,10 @@ export abstract class MlsVisioCall extends HTMLElement {
       return;
     }
     if (this.state === 'connecting') return;
+    if (!window.isSecureContext) {
+      this.fail(new Error('La caméra exige une connexion sécurisée.\nOuvrez ce lien en https://.'));
+      return;
+    }
     this.state = 'connecting';
     this.refresh();
     await this.teardown(false);
@@ -685,6 +699,12 @@ export abstract class MlsVisioCall extends HTMLElement {
     on('stroke', (s) => this.ann.addRemote(s as never));
     on('strokes-clear', () => this.ann.clear());
     on('pins', (p) => this.ann.setPins(p as never));
+    on('quality', (q) => {
+      const poor = q === 'poor';
+      if (poor && !this.weak) this.toast(T.weakToast, { ms: 6000 });
+      this.weak = poor;
+      this.refresh();
+    });
     on('photo-taken', () => {
       this.flash();
       this.toast(T.photoTaken);
@@ -699,6 +719,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     this.localMedia = undefined;
     this.caps = null;
     this.mainKey = this.pipKey = '';
+    this.weak = false;
     this.penOn = this.pinOn = this.torchOn = this.ownTorch = false;
     this.tracker?.clear();
     this.ann?.clear();

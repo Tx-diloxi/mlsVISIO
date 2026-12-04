@@ -206,4 +206,23 @@ describe('Room', () => {
     expect(f.sent).toContainEqual(expect.objectContaining({ t: 'chat', text: 'salut' }));
     expect(f.sent).toContainEqual({ v: 1, t: 'hello' });
   });
+
+  it('allège la vidéo envoyée quand la liaison reste mauvaise, puis la rétablit', async () => {
+    const f = fakeApi();
+    const apply = vi.fn(async () => undefined);
+    Object.assign(f.stream, { applyConstraints: apply });
+    const room = await createMlsVisioClient({ apiKey: 'k', apiRTC: f.api }).joinRoom({ room: 'r1', role: 'guest' });
+    const seen = vi.fn();
+    room.on('quality', seen);
+    const stats = (loss: number) => ({ stats: { videoSent: { packetLossRatio: loss } } });
+    f.convHandlers['callStatsUpdate']!(stats(0.2));
+    expect(seen).not.toHaveBeenCalled(); // une seule mesure ne suffit pas
+    f.convHandlers['callStatsUpdate']!(stats(0.2));
+    expect(seen).toHaveBeenCalledWith('poor');
+    expect(apply).toHaveBeenLastCalledWith({ video: expect.objectContaining({ frameRate: { ideal: 12 } }) });
+    f.convHandlers['callStatsUpdate']!(stats(0));
+    f.convHandlers['callStatsUpdate']!(stats(0));
+    expect(seen).toHaveBeenLastCalledWith('good');
+    expect(apply).toHaveBeenLastCalledWith({ video: expect.objectContaining({ frameRate: { ideal: 30 } }) });
+  });
 });
