@@ -7,11 +7,25 @@ export const styles = /* css */ `
   --mlsvisio-text-2: #a4a6a9;
   --mlsvisio-text-3: #858990;
   --mlsvisio-bubble: #2c2d30;
-  --mlsvisio-accent: #f0b94a;
-  --mlsvisio-on-accent: #1a1405;
-  --mlsvisio-danger: #c0443e;
-  --mlsvisio-ok: #6fbf94;
-  --mlsvisio-font: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mlsvisio-accent: var(--apz-orange, #EB3E0A);
+  --mlsvisio-on-accent: #fff;
+  --mlsvisio-danger: var(--danger, #D7341E);
+  --mlsvisio-ok: var(--success, #1FA971);
+  /* Liquid glass : matière translucide teintée, reflet sur le bord haut, ombre portée douce */
+  --dock-bg: rgba(28, 29, 33, 0.34);
+  --dock-fg: #fff;
+  --dock-fg-2: rgba(255, 255, 255, 0.72);
+  --dock-hover: rgba(255, 255, 255, 0.14);
+  --dock-on: rgba(255, 255, 255, 0.26);
+  --dock-on-fg: #fff;
+  --dock-blur: blur(22px) saturate(190%) brightness(1.08);
+  --dock-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset -1px 0 0 rgba(255, 255, 255, 0.16),
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 12px 32px -6px rgba(0, 0, 0, 0.45);
   --line: rgba(255, 255, 255, 0.08);
   --glass: rgba(22, 23, 24, 0.64);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -43,8 +57,9 @@ video { display: block; background: transparent; }
 
 .status {
   position: absolute; z-index: 3; top: 24px; left: 40px; display: flex; align-items: center; gap: 8px;
-  height: 32px; padding: 0 12px; border-radius: 10px; font-size: 13px; color: var(--mlsvisio-text);
-  background: var(--glass); backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%);
+  height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--dock-fg);
+  background: var(--dock-bg); box-shadow: var(--dock-shadow); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  backdrop-filter: var(--dock-blur); -webkit-backdrop-filter: var(--dock-blur);
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mlsvisio-text-3); transition: background-color 0.2s var(--ease); }
 .status[data-state="live"] .dot { background: var(--mlsvisio-ok); }
@@ -60,27 +75,34 @@ video { display: block; background: transparent; }
 .pip video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .pip.mirror video { transform: scaleX(-1); }
 
-.bar {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 4;
-  display: flex; align-items: center; gap: 4px; padding: 8px; max-width: calc(100% - 24px);
-  border-radius: 20px; background: var(--glass); border-top: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+.bar, .tools {
+  position: absolute; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 8px;
+  background: var(--dock-bg); color: var(--dock-fg); box-shadow: var(--dock-shadow);
+  backdrop-filter: var(--dock-blur); -webkit-backdrop-filter: var(--dock-blur);
 }
-.sep { width: 1px; height: 24px; margin: 0 4px; background: var(--line); }
+/* Reflet : lumière qui glisse sur la surface, un blanc translucide, jamais une teinte */
+.bar::before, .tools::before, .status::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(120% 140% at 20% 0%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 55%);
+}
+.status::before { z-index: -1; }
+.bar { left: 50%; bottom: 20px; transform: translateX(-50%); max-width: calc(100% - 24px); border-radius: 999px; }
+.tools { left: 24px; top: 50%; transform: translateY(-50%); flex-direction: column; border-radius: 28px; }
+.sep { width: 1px; height: 24px; margin: 0 4px; background: rgba(255, 255, 255, 0.22); }
 button { font: inherit; color: inherit; }
 .ctl {
-  position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0;
-  border-radius: 12px; background: transparent; cursor: pointer;
+  position: relative; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0;
+  border-radius: 50%; background: transparent; color: var(--dock-fg); cursor: pointer;
   transition: background-color 0.16s var(--ease), transform 0.1s ease-out, color 0.16s var(--ease);
 }
-.ctl:hover { background: rgba(255, 255, 255, 0.08); }
-.ctl:active { transform: scale(0.95); background: rgba(255, 255, 255, 0.12); }
-.ctl[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); }
-.ctl.accent[aria-pressed="true"] { background: var(--mlsvisio-accent); color: var(--mlsvisio-on-accent); }
-.ctl.danger { background: var(--mlsvisio-danger); }
-.ctl.danger:hover { background: #cf514a; }
-.ctl .badge { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--mlsvisio-accent); }
+.ctl { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)); }
+.ctl:hover { background: var(--dock-hover); }
+.ctl:active { transform: scale(0.94); }
+.ctl[aria-pressed="true"] { background: var(--dock-on); color: var(--dock-on-fg); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+.ctl.accent[aria-pressed="true"] { background: color-mix(in srgb, var(--mlsvisio-accent) 82%, transparent); color: var(--mlsvisio-on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 4px 14px -4px var(--mlsvisio-accent); }
+.ctl.danger, .ctl.danger:hover { background: color-mix(in srgb, var(--mlsvisio-danger) 88%, transparent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+.ctl.danger:hover { filter: brightness(0.92); }
+.ctl .badge { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--mlsvisio-accent); }
 .ctl:focus-visible, .btn:focus-visible, .thumb:focus-visible, input:focus-visible { outline: 2px solid var(--mlsvisio-accent); outline-offset: 2px; }
 
 .shots { position: absolute; left: 24px; bottom: 88px; display: flex; gap: 8px; z-index: 4; max-width: calc(100% - 48px); }
@@ -156,15 +178,19 @@ input::placeholder { color: var(--mlsvisio-text-3); }
 .err { color: #e58a85; white-space: pre-line; }
 
 @media (max-width: 560px) {
-  .ctl { width: 44px; height: 44px; flex: none; }
-  /* Invité sur mobile : cibles tactiles larges, à portée du pouce, au-dessus de la barre système. */
-  .stage.guest .bar { bottom: max(16px, env(safe-area-inset-bottom)); gap: 8px; padding: 10px; }
-  .stage.guest .ctl { width: 56px; height: 56px; border-radius: 18px; }
-  .bar { flex-wrap: wrap; justify-content: center; width: max-content; }
+  /* Deux groupes empilés : outils au-dessus, appel en dessous. Boutons ronds de 44 à 52 px, jamais coupés. */
+  .bar { bottom: max(12px, env(safe-area-inset-bottom)); gap: 4px; padding: 6px; }
+  .tools {
+    left: 50%; top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 64px);
+    transform: translateX(-50%); flex-direction: row; gap: 4px; padding: 6px; border-radius: 999px;
+  }
+  .ctl { width: 44px; height: 44px; }
+  .stage.guest .bar { gap: 6px; }
+  @media (min-width: 340px) { .ctl { width: 48px; height: 48px; } .stage.guest .ctl { width: 52px; height: 52px; } }
   .bar .sep { display: none; }
   .link { flex-direction: column; align-items: stretch; padding: 12px; }
   .link > span { padding: 0 4px; }
-  .shots { left: 16px; bottom: 80px; }
+  .shots { left: 16px; bottom: 136px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .sheet[data-open] { transition: opacity 0.2s linear, visibility 0s; transform: none; opacity: 0; }
@@ -175,10 +201,13 @@ input::placeholder { color: var(--mlsvisio-text-3); }
   .thumb .big { transform: none; transition: opacity 0.16s linear; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .bar, .sheet, .status, .veil { background: var(--mlsvisio-surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  :host { --dock-bg: #1c1d21; --dock-blur: none; }
+  .bar::before, .tools::before, .status::before { display: none; }
+  .sheet, .veil { background: var(--mlsvisio-surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
-  .bar, .sheet, .status { background: var(--mlsvisio-surface); box-shadow: 0 0 0 1px rgba(255,255,255,.4); }
+  :host { --dock-bg: #1c1d21; --dock-blur: none; --dock-shadow: 0 0 0 2px #fff; }
+  .sheet { background: var(--mlsvisio-surface); box-shadow: 0 0 0 1px rgba(255,255,255,.4); }
   .vf { border-color: #fff; }
 }
 `;

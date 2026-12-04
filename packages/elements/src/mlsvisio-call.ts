@@ -190,19 +190,22 @@ export abstract class MlsVisioCall extends HTMLElement {
 
   private template(): string {
     const agent = this.callRole === 'agent';
-    const controls = agent
-      ? [
-          this.button('mic', 'Couper le micro', 'mic'),
-          this.button('cam', 'Couper la caméra', 'video'),
-          '<span class="sep"></span>',
+    // Outils d'annotation de l'agent : un groupe à part, pour ne pas surcharger la barre d'appel.
+    const tools = agent
+      ? `<div class="tools" id="tools" role="toolbar" aria-label="Outils d'annotation" hidden>${[
           this.button('pen', 'Annoter', 'pen', 'accent'),
           this.button('pin', "Poser un repère qui suit l'objet", 'pin', 'accent'),
           this.button('measure', 'Mesurer avec une feuille A4', 'ruler', 'accent'),
           this.button('clear', 'Effacer les annotations', 'eraser'),
           this.button('shot', "Capturer l'image", 'camera'),
           this.button('torch', "Allumer la torche de l'invité", 'torch'),
+        ].join('')}</div>`
+      : '';
+    const controls = agent
+      ? [
+          this.button('mic', 'Couper le micro', 'mic'),
+          this.button('cam', 'Couper la caméra', 'video'),
           this.button('screen', "Partager l'écran", 'screen'),
-          '<span class="sep"></span>',
           this.button('chat', T.chat, 'chat'),
           this.button('hang', "Terminer l'appel", 'hangup', 'danger'),
         ]
@@ -211,7 +214,6 @@ export abstract class MlsVisioCall extends HTMLElement {
           this.button('cam', 'Couper la caméra', 'video'),
           this.button('flip', 'Changer de caméra', 'flip'),
           this.button('torch', 'Allumer la torche', 'torch'),
-          '<span class="sep"></span>',
           this.button('chat', T.chat, 'chat'),
           this.button('hang', "Quitter l'appel", 'hangup', 'danger'),
         ];
@@ -222,6 +224,7 @@ export abstract class MlsVisioCall extends HTMLElement {
   <div class="status" id="status" role="status" aria-live="polite"><span class="dot"></span><span id="status-text"></span></div>
   <div class="pip" id="pip" hidden><video id="pipv" autoplay playsinline></video></div>
   <div class="shots" id="shots"></div>
+  ${tools}
   <div class="bar" id="bar" role="toolbar" aria-label="Commandes de l'appel" hidden>${controls.join('')}</div>
   <aside class="sheet" id="sheet" aria-label="${T.chat}" inert>
     <header><h2>${T.chat}</h2><button class="ctl" data-act="chat-close" aria-label="${T.close}">${icon('close')}</button></header>
@@ -273,7 +276,11 @@ export abstract class MlsVisioCall extends HTMLElement {
     const bar = this.q('#bar');
     this.pip = makeDraggable(this.q('#pip'), stage, {
       // 16px sous la barre + 12px d'air ; la barre peut passer sur deux lignes sur mobile.
-      insets: () => ({ top: 64, bottom: bar.hidden ? 0 : bar.offsetHeight + 12 }),
+      insets: () => {
+        const tools = this.$.querySelector<HTMLElement>('#tools');
+        const stacked = tools && !tools.hidden && matchMedia('(max-width: 560px)').matches ? tools.offsetHeight + 8 : 0;
+        return { top: 64, bottom: bar.hidden ? 0 : bar.offsetHeight + 32 + stacked };
+      },
     });
     new ResizeObserver(() => this.pip?.refresh()).observe(bar);
 
@@ -367,6 +374,7 @@ export abstract class MlsVisioCall extends HTMLElement {
     set('chat', { pressed: this.chatOpen, ic: 'chat' });
     if (agent) {
       const live = Boolean(this.remote.camera);
+      this.q('#tools').hidden = !live;
       set('pen', { pressed: this.penOn, hidden: !live });
       set('pin', { pressed: this.pinOn, hidden: !live });
       set('measure', { pressed: this.measureOn, hidden: !live });
