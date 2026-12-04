@@ -1,4 +1,5 @@
 import { Emitter } from './emitter';
+import { uid } from './id';
 import { qualityLevel, type Quality } from './quality';
 import type {
   ApiRTC,
@@ -14,7 +15,6 @@ import type {
   WireMessage,
 } from './types';
 
-const uid = () => Math.random().toString(36).slice(2, 10);
 const idOf = (contact: unknown): string => {
   const c = contact as { getId?: () => unknown; id?: unknown } | null;
   return String(c?.getId?.() ?? c?.id ?? contact ?? '');

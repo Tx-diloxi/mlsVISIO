@@ -1,3 +1,4 @@
+import { uid } from '@mlsvisio/core';
 import type { Pin, Point, Stroke } from '@mlsvisio/core';
 
 /**
@@ -77,7 +78,7 @@ export class AnnotationLayer {
     this.canvas.setPointerCapture(e.pointerId);
     this.drawing = true;
     this.current = {
-      id: Math.random().toString(36).slice(2, 10),
+      id: uid(),
       color: this.color,
       width: 3,
       points: [this.pointOf(e)],
@@ -167,7 +168,7 @@ export class AnnotationLayer {
       ctx.beginPath();
       ctx.arc(x, y, 3 * dpr, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+      ctx.font = `500 ${12 * dpr}px Figtree, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(String(i + 1), x, y - 22 * dpr);
       ctx.restore();

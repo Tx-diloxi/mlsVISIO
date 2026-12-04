@@ -1,5 +1,6 @@
 import {
   createMlsVisioClient,
+  uid,
   type ChatMessage,
   type ConnectionState,
   type PeerCapabilities,
@@ -38,7 +39,7 @@ const T = {
   close: 'Fermer',
   switching: 'Changement de caméra',
   weak: 'Connexion faible',
-  weakToast: 'Connexion faible : la vidéo est allégée pour garder le son.',
+  weakToast: 'Connexion faible, vidéo allégée pour garder le son',
   whoAgent: 'Agent',
   whoGuest: 'Invité',
   photoTaken: 'Votre interlocuteur a pris une photo',
@@ -255,7 +256,7 @@ export abstract class MlsVisioCall extends HTMLElement {
       };
       this.ann.onPin = (p) => {
         if (this.tracker!.size >= 3) return;
-        this.tracker!.add({ ...p, id: Math.random().toString(36).slice(2, 8) });
+        this.tracker!.add({ ...p, id: uid() });
       };
     }
 

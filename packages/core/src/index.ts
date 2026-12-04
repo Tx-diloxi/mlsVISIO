@@ -3,3 +3,4 @@ export { Room } from './room';
 export * from './types';
 export { qualityLevel } from './quality';
 export type { Quality } from './quality';
+export { uid } from './id';
