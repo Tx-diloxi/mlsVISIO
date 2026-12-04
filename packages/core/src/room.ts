@@ -293,7 +293,13 @@ export class Room extends Emitter<RoomEvents> {
     // Prévenir le pair : son écran garde la dernière image au lieu d'afficher une déconnexion.
     this.send({ v: 1, t: 'switching' });
     // Les mobiles n'ouvrent généralement qu'une caméra à la fois : on libère d'abord.
-    await this.conversation.unpublish(old).catch(() => undefined);
+    // unpublish peut ne jamais se résoudre : on n'attend pas plus de 1,5 s.
+    await Promise.race([
+      Promise.resolve()
+        .then(() => this.conversation.unpublish(old))
+        .catch(() => undefined),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
     old.release?.();
 
     let stream: ApiRTC = null;
